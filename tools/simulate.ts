@@ -535,9 +535,9 @@ async function main(): Promise<void> {
 
     await onboard(SHOP1, "Mai Tino");
     r = await send(SHOP1, { text: "SHOP" });
-    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos/), "SHOP explains the deal: prices only, number shown, no address");
+    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos[\s\S]*Phone shops answer buyers' requests/), "SHOP explains the deal: prices only, number shown, no address");
     r = await send(SHOP1, { text: "Tino's Superette" });
-    check(has(r, SHOP1, /What kind of shop/) && has(r, SHOP1, /shopkind:groceries/) && has(r, SHOP1, /shopkind:carparts/), "shop picks grocery or spares");
+    check(has(r, SHOP1, /What kind of shop/) && has(r, SHOP1, /shopkind:groceries/) && has(r, SHOP1, /shopkind:carparts/) && has(r, SHOP1, /shopkind:phones "📱 Phone shop"/), "shop picks grocery, spares or phones");
     r = await send(SHOP1, { reply: "shopkind:groceries" });
     check(has(r, SHOP1, /opening hours/), "shop name and hours are asked separately");
     r = await send(SHOP1, { text: "open 7am to 8pm daily" });
@@ -595,6 +595,56 @@ async function main(): Promise<void> {
     r = await send(ADMIN, { text: "STATS" });
     check(has(r, ADMIN, /Products: 4 \(1 without a photo\)/) && has(r, ADMIN, /Shops: 2/), "STATS counts products and shops");
     await send(ADMIN, { text: "MENU" });
+
+    // ---- phone shops: one list (no photos), 1 credit for a number, Ask all shops
+    {
+      const SHOP4 = "263788888888";
+      NAMES[SHOP4] = "SHOP4";
+      await onboard(SHOP4, "Tapiwa");
+      await send(SHOP4, { text: "SHOP" });
+      await send(SHOP4, { text: "TechHub" });
+      r = await send(SHOP4, { reply: "shopkind:phones" });
+      check(has(r, SHOP4, /opening hours/), "phone shop: hours asked next");
+      await send(SHOP4, { text: "Mon-Sat 8am-6pm" });
+      r = await send(SHOP4, { reply: "shoparea:cbd" });
+      check(has(r, ADMIN, /🏪 TechHub \(Phone shop\)/), "phone shop application reaches the admin");
+      r = await send(ADMIN, { reply: `shop:ok:${SHOP4}` });
+      check(has(r, SHOP4, /TechHub\* is approved/) && has(r, SHOP4, /Ask all shops[\s\S]*free for you/) && !has(r, SHOP4, /Your price list/), "approved phone shop learns how requests work; no price list");
+      r = await send(SHOP4, { text: "PRICES" });
+      check(has(r, SHOP4, /Phone shops don't send price lists/), "PRICES from a phone shop explains there's no list");
+      await send(ADMIN, { text: "GRANT 0771234567 3" });
+      await send(CUSTOMER, { text: "MENU" });
+      r = await send(CUSTOMER, { text: "looking for a phone" });
+      check(has(r, CUSTOMER, /what's your budget/) && has(r, CUSTOMER, /qb:300 "Up to \$300"/) && has(r, CUSTOMER, /qb:skip/), "a phone search asks one budget question");
+      r = await send(CUSTOMER, { reply: "qb:300" });
+      const needId = (r.map((m) => m.options.join(" ").match(/askshops:(N-\d+)/)?.[1]).find(Boolean)) ?? "";
+      check(has(r, CUSTOMER, /Shops that sell phones & electronics\* \(1\)[\s\S]*costs 1 credit/) && has(r, CUSTOMER, /shopc:263788888888:N-\d+ "TechHub" – Bulawayo CBD · Mon-Sat 8am-6pm/), "shops come as one list: name, area, hours, no photos");
+      check(!has(r, CUSTOMER, /78 888 8888|0788888888|wa\.me\/263788888888/), "no shop number before paying");
+      check(Boolean(needId) && has(r, CUSTOMER, /Phones[^\n]*up to \$300/), "results offer Ask all shops and show the budget");
+      r = await send(CUSTOMER, { reply: `shopc:263788888888:${needId}` });
+      check(has(r, CUSTOMER, /🏪 \*TechHub\*\n📍 Bulawayo CBD\n🕒 Mon-Sat 8am-6pm[\s\S]*for 1 credit/) && has(r, CUSTOMER, /shopget:263788888888:/) && !has(r, CUSTOMER, /78 888 8888/), "shop card: area and hours free, the number costs 1 credit");
+      r = await send(CUSTOMER, { reply: `askshops:${needId}` });
+      check(has(r, CUSTOMER, /Sent to 1 shop/) && has(r, SHOP4, /Buyer request · Phones[\s\S]*"looking for a phone"[\s\S]*up to \$300/) && has(r, SHOP4, /sreq:yes:N-\d+ "Reply with offer"/), "Ask all shops sends the request to the phone shops");
+      check(!has(r, SHOP4, /Sizwe|77 123 4567/), "shops don't see the buyer's name or number");
+      r = await send(CUSTOMER, { reply: `askshops:${needId}` });
+      check(has(r, CUSTOMER, /already sent this to 1 shop/) && !r.some((m) => m.to === SHOP4), "asking twice doesn't message the shops again");
+      r = await send(SHOP4, { reply: `sreq:yes:${needId}` });
+      check(has(r, SHOP4, /Type what you have and the price/), "shop is asked for its offer");
+      r = await send(SHOP4, { text: "Call me on 0788888888" });
+      check(has(r, SHOP4, /don't type phone numbers/) && !has(r, CUSTOMER, /0788888888/), "a phone number in the offer is refused");
+      r = await send(SHOP4, { text: "Samsung A15 128GB, new, $150, in stock" });
+      check(has(r, SHOP4, /Sent to the buyer/) && has(r, CUSTOMER, /TechHub\* \(Bulawayo CBD\) replied to "looking for a phone"[\s\S]*Samsung A15 128GB, new, \$150/) && has(r, CUSTOMER, /shopget:263788888888:N-/), "the shop's reply reaches the buyer with Get number");
+      const before = Number(r.map((m) => m.body.match(/you have (\d+)\)/)?.[1]).find(Boolean));
+      r = await send(CUSTOMER, { reply: `shopget:263788888888:${needId}` });
+      check(has(r, CUSTOMER, /✅ \*TechHub\*[\s\S]*📞 \+263 78 888 8888[\s\S]*wa\.me\/263788888888\?text=Hi%20from%20Scoutly[\s\S]*1 credit used[\s\S]*only connects you/) && has(r, CUSTOMER, new RegExp(`Balance: ${before - 1} credit`)), "Get number: 1 credit, number, chat link and no-liability line");
+      check(has(r, SHOP4, /Sizwe\* got your shop's number through Scoutly, looking for "looking for a phone"/) && !has(r, SHOP4, /credit/), "the shop is told; it pays nothing");
+      r = await send(CUSTOMER, { reply: `shopc:263788888888:${needId}` });
+      check(has(r, CUSTOMER, /Already unlocked: no credit used/) && has(r, CUSTOMER, new RegExp(`Balance: ${before - 1} credit`)), "opening the same shop again is free");
+      r = await send(SHOP4, { reply: `sreq:yes:${needId}` });
+      check(has(r, SHOP4, /already replied/), "a shop can't reply twice");
+      await send(CUSTOMER, { text: "MENU" });
+      await send(SHOP4, { text: "MENU" });
+    }
 
     // ---- Scoutly Marketplace: browse items for sale, own town first
     r = await send(CUSTOMER, { text: "MENU" });

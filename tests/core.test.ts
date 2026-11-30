@@ -121,6 +121,18 @@ test("ad taps: spend once per key, refuse when broke", () => {
   assert.equal(l.balance("shop"), 0);
 });
 
+test("shop numbers: the buyer pays 1 credit once per shop, never twice, refused when broke", () => {
+  const l = new Ledger();
+  l.welcome("buyer", 1);
+  assert.ok(l.spend("buyer", 1, "shop:buyer:shopA"));
+  assert.ok(l.hasSpent("shop:buyer:shopA"), "this shop's number is unlocked for this buyer");
+  assert.ok(!l.spend("buyer", 1, "shop:buyer:shopA"), "opening the same shop again costs nothing");
+  assert.equal(l.balance("buyer"), 0);
+  assert.ok(!l.spend("buyer", 1, "shop:buyer:shopB"), "a second shop needs another credit");
+  assert.ok(!l.hasSpent("shop:buyer:shopB"));
+  assert.equal(l.balance("shop"), 0, "the shop pays nothing");
+});
+
 // ---------------------------------------------------------------- leads
 
 const lead = (): Lead => ({

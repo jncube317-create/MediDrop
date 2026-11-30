@@ -73,7 +73,7 @@ type Step =
   | "PROF_NAME" | "PROF_ABOUT" | "PROF_PHOTO" | "PROF_CONFIRM"
   | "MENU"
   | "CAT_KIND" | "CAT_PICK"
-  | "FIND_TEXT" | "FIND_BUDGET" | "FIND_WHEN" | "FIND_DATE" | "FIND_WHERE" | "FIND_CONFIRM"
+  | "FIND_TEXT" | "FIND_BUDGET" | "QUICK_BUDGET" | "SHOP_OFFER" | "FIND_WHEN" | "FIND_DATE" | "FIND_WHERE" | "FIND_CONFIRM"
   | "SELL_TITLE" | "SELL_MILEAGE" | "SELL_DESC" | "SELL_COND" | "SELL_PRICE" | "SELL_PHOTOS" | "SELL_COVER" | "SELL_CONFIRM"
   | "QUOTE_TEXT" | "PHARM_DETAILS" | "SUPPORT_MSG" | "STILL_PRICE" | "SHOP_DETAILS" | "SHOP_KIND" | "SHOP_HOURS" | "SHOP_AREA" | "SHOP_PRICES"
   | "AD_TEXT" | "AD_PHOTO" | "AD_WHERE" | "AD_CONFIRM"
@@ -102,6 +102,7 @@ interface Draft {
   profile?: Partial<Profile>;
   next?: "find" | "sell" | "menu"; // where to go after the profile is saved
   editing?: string; // need being changed from the results (closed and re-run)
+  budgetAsked?: boolean; // the one quick budget question was already asked for this search
   understood?: boolean;
 }
 
@@ -140,6 +141,8 @@ interface User {
   pendingLeadId: string | null; // provider/seller waiting for a top-up
   pendingConnId: string | null; // buyer swap waiting for a top-up
   pendingCard: { listingId: string; needId: string | null } | null; // buyer interest waiting for a top-up
+  pendingShop?: { shop: string; needId: string | null } | null; // shop number waiting for a top-up
+  offerNeedId?: string | null; // shop typing its reply to this buyer request
   quoteLeadId: string | null;
   purchaseId: string | null;
   updatedAt: number;
@@ -164,6 +167,15 @@ interface Need {
   connections: number;
   understood?: boolean; // false = the bot had to ask for the category (words to add to the list)
   priceAlerted?: string[]; // products this search was already alerted about
+  shopAsks?: ShopAsk[]; // "Ask all shops": which shops got this request and what they replied
+}
+
+/** One shop's copy of a buyer's "Ask all shops" request. */
+interface ShopAsk {
+  shop: string;
+  status: "ASKED" | "REPLIED" | "NO";
+  reply: string | null;
+  at: number;
 }
 
 interface Listing {
@@ -664,10 +676,10 @@ async function conversation(m: Incoming): Promise<void> {
   if (/^(market|marketplace|browse)$/i.test(text)) return showMarket(u, false);
   if (/^prices?$/i.test(text) && u.shop) return askShopPrices(u);
   // An approved shop pasting several "product price" lines = a price update, wherever they are.
-  if (u.shop && m.kind === "text" && (text.split(/\n/).filter((l) => parsePriceLine(l)).length >= 2 || text.split(/\n/).filter((l) => /=/.test(l)).length >= 2))
+  if (sendsPrices(u) && u.step !== "SHOP_OFFER" && m.kind === "text" && (text.split(/\n/).filter((l) => parsePriceLine(l)).length >= 2 || text.split(/\n/).filter((l) => /=/.test(l)).length >= 2))
     return updateShopPrices(u, text.split(/\n/));
   if (m.kind === "document") {
-    if (u.shop) return updateShopPricesFromFile(u, m.mediaId, m.filename, m.mime);
+    if (sendsPrices(u)) return updateShopPricesFromFile(u, m.mediaId, m.filename, m.mime);
     return void (await wa.sendText(to, "Thanks! Files are only used for shop price lists. Type SHOP if you'd like to list your shop's prices."));
   }
 
@@ -700,6 +712,14 @@ async function conversation(m: Incoming): Promise<void> {
       return setAlert(u, b ?? "", a === "on");
     case "adtap":
       return adTapped(u, a ?? "");
+    case "shopc":
+      return showShopCard(u, a ?? "", b && b !== "-" ? b : null);
+    case "shopget":
+      return getShopNumber(u, a ?? "", b && b !== "-" ? b : null);
+    case "askshops":
+      return askAllShops(u, a ?? "");
+    case "sreq":
+      return shopRequestAnswer(u, b ?? "", a === "yes");
     case "ad":
       if (a === "ok" || a === "no") return reviewAd(to, b ?? "", a === "ok");
       break;
@@ -913,6 +933,24 @@ async function conversation(m: Incoming): Promise<void> {
       } else return didntGetThat(u);
       if (u.draft.editing) return createNeed(u);
       return askWhen(u);
+    }
+    case "QUICK_BUDGET": {
+      const picked: Record<string, number | null> = { "qb:100": 10_000, "qb:300": 30_000, "qb:more": null, "qb:skip": null };
+      if (id in picked) {
+        u.draft.budgetCents = picked[id] ?? null;
+        u.draft.budgetText = u.draft.budgetCents === null ? null : dollars(u.draft.budgetCents);
+      } else {
+        const cents = parseDollars(text);
+        if (cents === null) return didntGetThat(u);
+        u.draft.budgetCents = cents;
+        u.draft.budgetText = dollars(cents);
+      }
+      return createNeed(u);
+    }
+    case "SHOP_OFFER": {
+      if (text.length < 3) return void (await wa.sendText(to, "Please type what you have and the price in one message, e.g. _Samsung A15 128GB, new, $150_."));
+      if (await refusedAsBanned(u, text)) return;
+      return sendShopOffer(u, clean(text, 200));
     }
     case "FIND_WHEN": {
       const when = id.startsWith("when:") ? (id.slice(5) as WhenKey) : null;
@@ -1516,8 +1554,32 @@ function tidyShopData(): void {
 
 /** Shops only say which area they're in. No street address is asked for, stored or shown. */
 type ShopArea = "cbd" | "subs" | "out";
-type ShopKind = "groceries" | "carparts";
-const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carparts: "Car spares shop" };
+type ShopKind = "groceries" | "carparts" | "phones";
+const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carparts: "Car spares shop", phones: "Phone shop" };
+
+/**
+ * Shops that don't send price lists. Buyers searching that category see them as one list (no
+ * photos), pay 1 credit for a shop's number, and can send their request to all of them.
+ * Kind → the listing category they serve.
+ */
+const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones" };
+const SHOP_CONTACT_COST = 1; // buyer pays this once per shop; the shop pays nothing
+const SHOP_ASK_MAX = 10; // shops one "Ask all shops" reaches
+const PEOPLE_CARDS_WITH_SHOPS = 5; // fewer photos when a shop list follows
+
+function sendsPrices(u: User): boolean {
+  return Boolean(u.shop) && !REQUEST_KINDS[u.shop?.kind ?? "groceries"];
+}
+
+/** Approved shops that serve this category: the buyer's area first (Bulawayo CBD and suburbs, or outside). */
+function shopsFor(category: string, city: string | null, buyer: string): User[] {
+  const kinds = (Object.keys(REQUEST_KINDS) as ShopKind[]).filter((k) => REQUEST_KINDS[k] === category);
+  if (!kinds.length) return [];
+  const near = (s: User) => (city === null ? 0 : (city === "byo") === (s.shop?.area !== "out") ? 0 : 1);
+  return [...users.values()]
+    .filter((s) => s.shop && kinds.includes(s.shop.kind ?? "groceries") && !s.banned && s.phone !== buyer)
+    .sort((a, b) => near(a) - near(b) || (a.shop!.name).localeCompare(b.shop!.name));
+}
 const SHOP_AREAS: Record<ShopArea, string> = { cbd: "Bulawayo CBD", subs: "Bulawayo suburbs", out: "Outside Bulawayo" };
 
 function textOf_rest(t: string): string {
@@ -1595,6 +1657,7 @@ async function askShopKind(u: User): Promise<void> {
     wa.sendButtons(u.phone, "*Step 2 of 4:* What kind of shop is it?", [
       { id: "shopkind:groceries", title: "🛒 Grocery shop" },
       { id: "shopkind:carparts", title: "🔧 Car spares shop" },
+      { id: "shopkind:phones", title: "📱 Phone shop" },
     ]),
   );
 }
@@ -1623,7 +1686,7 @@ async function askShopDetails(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendText(
       u.phone,
-      "🏪 *List your shop's prices on Scoutly*\n\nShoppers comparing prices will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. You only send prices; we supply the product photos.\n\n*Step 1 of 4:* What's your shop called? Just the name.",
+      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone shops answer buyers' requests.\n\n*Step 1 of 4:* What's your shop called? Just the name.",
     ),
   );
 }
@@ -1640,7 +1703,13 @@ async function reviewShop(admin: string, phone: string, approve: boolean): Promi
     track("shop_approved", phone, {});
     await wa.sendText(admin, `✅ ${name} is now a shop.`);
     await tell(phone, `✅ *${name}* is approved as a shop on ${env.APP_NAME}.`);
-    await sendPriceList(p);
+    if (REQUEST_KINDS[kind]) {
+      p.step = "MENU";
+      await tell(
+        phone,
+        `📱 *How it works for ${SHOP_KINDS[kind].toLowerCase()}s*\n\n1. People searching for ${catName(REQUEST_KINDS[kind]!).toLowerCase()} see your shop's name, area and hours.\n2. When a buyer taps *Ask all shops*, their request comes here. Reply with what you have and the price.\n3. Buyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number, then message you directly.\n\nIt's free for you. Type MENU any time.`,
+      );
+    } else await sendPriceList(p);
   } else {
     await wa.sendText(admin, `Rejected ${nameOf(phone)}'s shop application.`);
     await tell(phone, "Sorry, we couldn't approve your shop yet. Reply SHOP to apply again.");
@@ -1681,6 +1750,7 @@ async function sendPriceList(u: User): Promise<void> {
 }
 
 async function askShopPrices(u: User): Promise<void> {
+  if (!sendsPrices(u)) return void (await wa.sendText(u.phone, "Phone shops don't send price lists. Buyers' requests come to you here: reply with what you have and the price."));
   return sendPriceList(u);
 }
 
@@ -2103,6 +2173,9 @@ async function createNeed(u: User): Promise<void> {
   const d = u.draft;
   const cat = getCategory(d.category ?? "");
   if (!cat || !d.text || !u.city) return showMenu(u, "Something went missing. Let's start again.");
+  // Categories with shops (phones): one quick budget question, so sellers and shops reply with the right thing.
+  if (cat.kind === "item" && Object.values(REQUEST_KINDS).includes(cat.key) && d.budgetCents == null && !d.budgetText && !d.budgetAsked && !d.editing)
+    return askQuickBudget(u);
   if (d.editing) {
     const old = needs.get(d.editing);
     if (old && old.owner === u.phone && old.status === "OPEN") await closeNeed(old, "CLOSED");
@@ -2145,11 +2218,17 @@ function pickAd(category: string, city: string): Ad | null {
 }
 
 async function showItemCards(u: User, need: Need): Promise<void> {
-  const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), CARDS_PER_RESULT);
+  const shops = shopsFor(need.category, need.anywhere ? null : need.city, u.phone);
+  const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), shops.length ? PEOPLE_CARDS_WITH_SHOPS : CARDS_PER_RESULT);
   const ad = pickAd(need.category, need.city);
   const cost = costOf(need.category);
-  track(found.length ? "cards_shown" : "post_no_match", u.phone, { category: need.category, count: found.length, sponsored: Boolean(ad) });
+  track(found.length || shops.length ? "cards_shown" : "post_no_match", u.phone, { category: need.category, count: found.length, shops: shops.length, sponsored: Boolean(ad) });
 
+  if (found.length === 0 && shops.length) {
+    if (ad) await sendAdCard(u.phone, ad);
+    await sendShopList(u, need, shops);
+    return shopOptions(u, need, `🔎 ${searchLine(need)}\n\nNobody is selling this privately ${need.anywhere ? "on Scoutly" : `in ${cityName(need.city)}`} yet, but the shops above are. Tap *Ask all shops* and they'll reply here with what they have.`);
+  }
   if (found.length === 0) {
     if (ad) await sendAdCard(u.phone, ad);
     if (need.category === "groceries" || need.category === "carparts")
@@ -2201,6 +2280,10 @@ async function showItemCards(u: User, need: Need): Promise<void> {
       "Matches",
     );
   }
+  if (shops.length) {
+    await sendShopList(u, need, shops);
+    return shopOptions(u, need, `🔎 ${searchLine(need)}\n\n${resultsNote(u, found.length, cost)}`);
+  }
   await searchOptions(
     u,
     need,
@@ -2235,6 +2318,162 @@ async function sendToProviders(u: User, need: Need): Promise<void> {
   if (ad) await sendAdCard(u.phone, ad);
   for (const l of matches) await createProviderLead(need, l);
   if (matches.length === 0) await searchOptions(u, need, `🔎 ${searchLine(need)}\n\nTap *Alert me* to hear when someone joins, or *Edit search* if we got something wrong.`);
+}
+
+// ---------------------------------------------------------------- phone shops: list, paid number, Ask all shops
+
+async function askQuickBudget(u: User): Promise<void> {
+  u.step = "QUICK_BUDGET";
+  u.draft.budgetAsked = true;
+  await prompt(u, () =>
+    wa.sendList(
+      u.phone,
+      `Quick question: what's your budget for *${fit(subjectOf(u.draft.text ?? ""), 50)}*?\n\nIt helps sellers and shops reply with the right thing. You can also type an amount, e.g. _$150_.`,
+      "Choose budget",
+      [
+        { id: "qb:100", title: "Up to $100" },
+        { id: "qb:300", title: "Up to $300" },
+        { id: "qb:more", title: "More than $300" },
+        { id: "qb:skip", title: "Skip", description: "Show me everything" },
+      ],
+      "Budget",
+    ),
+  );
+}
+
+function shopAreaLabel(s: NonNullable<User["shop"]>): string {
+  return s.area ? SHOP_AREAS[s.area] : "Area not given";
+}
+
+/** All the shops in one list message: names, areas and hours. No photos, no numbers. */
+async function sendShopList(u: User, need: Need, shops: User[]): Promise<void> {
+  await wa.sendList(
+    u.phone,
+    `🏪 *Shops that sell ${catName(need.category).toLowerCase()}* (${shops.length}). Tap one to see it. A shop's number costs ${credits(SHOP_CONTACT_COST)}, or tap *Ask all shops* below and they'll reply here for free.`,
+    "See shops",
+    shops.slice(0, 10).map((s) => ({ id: `shopc:${s.phone}:${need.id}`, title: fit(s.shop!.name, 24), description: fit(`${shopAreaLabel(s.shop!)} · ${s.shop!.details}`, 72) })),
+    "Shops",
+  );
+}
+
+async function shopOptions(u: User, need: Need, intro: string): Promise<void> {
+  await wa.sendButtons(u.phone, intro, [
+    ...(need.shopAsks?.length ? [] : [{ id: `askshops:${need.id}`, title: "📣 Ask all shops" }]),
+    { id: `alert:on:${need.id}`, title: "🔔 Alert me" },
+    { id: `edit:menu:${need.id}`, title: "✏️ Edit search" },
+  ]);
+}
+
+const shopKey = (buyer: string, shop: string) => `shop:${buyer}:${shop}`;
+
+/** A shop from the list (or a shop's reply): name, area, hours, its reply if any. The number costs 1 credit. */
+async function showShopCard(u: User, shopPhone: string, needId: string | null): Promise<void> {
+  const s = users.get(shopPhone)?.shop;
+  if (!s) return void (await wa.sendText(u.phone, "That shop isn't listed any more."));
+  if (shopPhone === u.phone) return void (await wa.sendText(u.phone, "That's your own shop 🙂"));
+  if (ledger.hasSpent(shopKey(u.phone, shopPhone))) return getShopNumber(u, shopPhone, needId);
+  track("shop_viewed", u.phone, { kind: s.kind ?? "groceries" });
+  const reply = needId ? needs.get(needId)?.shopAsks?.find((a) => a.shop === shopPhone && a.reply)?.reply : null;
+  await wa.sendButtons(
+    u.phone,
+    `🏪 *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}${reply ? `\n\n💬 They replied: "${reply}"` : ""}\n\nGet their WhatsApp number and chat link for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(u.phone)}). You pay once; after that this shop's number is always free for you.`,
+    [
+      { id: `shopget:${shopPhone}:${needId ?? "-"}`, title: "📞 Get number" },
+      { id: "menu:main", title: "Main menu" },
+    ],
+  );
+}
+
+/** Spends 1 credit (once per buyer and shop, unique ledger key), then shows the number and tells the shop. */
+async function getShopNumber(u: User, shopPhone: string, needId: string | null): Promise<void> {
+  const s = users.get(shopPhone)?.shop;
+  if (!s) return void (await wa.sendText(u.phone, "That shop isn't listed any more."));
+  if (shopPhone === u.phone) return void (await wa.sendText(u.phone, "That's your own shop 🙂"));
+  const key = shopKey(u.phone, shopPhone);
+  const paidBefore = ledger.hasSpent(key);
+  if (!paidBefore) {
+    if (!ledger.spend(u.phone, SHOP_CONTACT_COST, key)) {
+      u.pendingShop = { shop: shopPhone, needId };
+      track("out_of_credits", u.phone, { role: "buyer", category: "shop" });
+      return void (await wa.sendButtons(
+        u.phone,
+        `${s.name}'s number uses ${credits(SHOP_CONTACT_COST)}. You have ${credits(ledger.balance(u.phone))}.\n\nBuy credits from ${formatUsd(BUNDLES[0]?.cents ?? 100).replace(".00", "")} and *we'll send the number straight after you pay*.`,
+        [
+          { id: "menu:credits", title: "💳 Buy credits" },
+          { id: "menu:main", title: "Main menu" },
+        ],
+      ));
+    }
+    track("shop_contacted", u.phone, { kind: s.kind ?? "groceries" });
+  }
+  const need = needId ? needs.get(needId) : undefined;
+  await wa.sendText(
+    u.phone,
+    `✅ *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}\n\n📞 ${prettyPhone(shopPhone)}\n💬 Tap to chat: ${chatLink(shopPhone, SCOUTLY_HELLO)}\n\nCheck the item in the shop before you pay, and ask for a receipt and the warranty.\n\n${paidBefore ? "Already unlocked: no credit used." : `${credits(SHOP_CONTACT_COST)} used.`} Balance: ${credits(ledger.balance(u.phone))}.\n${LIABILITY}`,
+  );
+  if (!paidBefore)
+    await tell(shopPhone, `📲 *${nameOf(u.phone)}* got your shop's number through Scoutly${need ? `, looking for "${fit(need.text, 60)}"` : ""}. They may message you on WhatsApp soon.`);
+}
+
+/** Sends the buyer's request to every matching shop (max 10), once per search. Replies come back to the buyer. */
+async function askAllShops(u: User, needId: string): Promise<void> {
+  const need = needs.get(needId);
+  if (!need || need.owner !== u.phone || need.status !== "OPEN") return showMenu(u, "That search has closed. Type what you're looking for to start a new one.");
+  if (need.shopAsks?.length) return void (await wa.sendText(u.phone, `We've already sent this to ${plural(need.shopAsks.length, "shop")}. Their replies will come here.`));
+  const shops = shopsFor(need.category, need.anywhere ? null : need.city, u.phone).slice(0, SHOP_ASK_MAX);
+  if (!shops.length) return void (await wa.sendText(u.phone, "No shops sell this on Scoutly yet. Tap *Alert me* on your search and we'll tell you when one joins."));
+  need.shopAsks = shops.map((s) => ({ shop: s.phone, status: "ASKED", reply: null, at: Date.now() }));
+  track("shops_asked", u.phone, { category: need.category, shops: shops.length });
+  await wa.sendText(u.phone, `📣 Sent to ${plural(shops.length, "shop")}. Their replies will come here. Reading a reply is free; a shop's number uses ${credits(SHOP_CONTACT_COST)}.`);
+  for (const s of shops)
+    await wa.sendButtons(
+      s.phone,
+      `📣 *Buyer request · ${catName(need.category)}*\n\n"${need.text}"\n💵 Budget: ${budgetOf(need) ? `up to ${budgetOf(need)}` : "not given"}\n📍 ${cityName(need.city)}\n\nDo you have it? Reply with what you have and the price. The buyer sees your shop's name and your reply. Free for you.`,
+      [
+        { id: `sreq:yes:${need.id}`, title: "Reply with offer" },
+        { id: `sreq:no:${need.id}`, title: "Don't have it" },
+      ],
+    );
+}
+
+async function shopRequestAnswer(u: User, needId: string, yes: boolean): Promise<void> {
+  const need = needs.get(needId);
+  const ask = need?.shopAsks?.find((a) => a.shop === u.phone);
+  if (!need || !ask || !u.shop) return void (await wa.sendText(u.phone, "That request is no longer available."));
+  if (need.status !== "OPEN") return void (await wa.sendText(u.phone, "Sorry, the buyer has already found one or closed this request."));
+  if (ask.status === "REPLIED") return void (await wa.sendText(u.phone, "You've already replied to this one. If the buyer wants it, they'll message you."));
+  if (!yes) {
+    ask.status = "NO";
+    return void (await wa.sendText(u.phone, "Okay, thanks. We'll send you the next one."));
+  }
+  u.offerNeedId = need.id;
+  u.step = "SHOP_OFFER";
+  await prompt(u, () =>
+    wa.sendText(u.phone, `💬 Type what you have and the price in *one message*.\n\nFor example: _Samsung A15 128GB, new, $150, in stock_\n\nNo phone numbers or links: buyers get your number through Scoutly.`),
+  );
+}
+
+async function sendShopOffer(u: User, reply: string): Promise<void> {
+  const need = needs.get(u.offerNeedId ?? "");
+  const ask = need?.shopAsks?.find((a) => a.shop === u.phone);
+  u.offerNeedId = null;
+  u.step = "MENU";
+  u.reprompt = null;
+  if (!need || !ask || !u.shop || need.status !== "OPEN") return void (await wa.sendText(u.phone, "Sorry, this request has closed."));
+  if (ask.status === "REPLIED") return void (await wa.sendText(u.phone, "You've already replied to this one."));
+  ask.status = "REPLIED";
+  ask.reply = reply;
+  ask.at = Date.now();
+  track("shop_replied", u.phone, { category: need.category });
+  await wa.sendText(u.phone, "👍 Sent to the buyer. If they want it, they'll get your number and message you.");
+  await wa.sendButtons(
+    need.owner,
+    `🏪 *${u.shop.name}* (${shopAreaLabel(u.shop)}) replied to "${fit(need.text, 50)}":\n\n💬 "${reply}"\n\nGet their number for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(need.owner)}).`,
+    [
+      { id: `shopget:${u.phone}:${need.id}`, title: "📞 Get number" },
+      { id: "menu:main", title: "Main menu" },
+    ],
+  );
 }
 
 // ---------------------------------------------------------------- selling something
@@ -3189,6 +3428,9 @@ async function purchasePaid(p: Purchase): Promise<void> {
   const card = u.pendingCard;
   u.pendingCard = null;
   if (card) return buyerInterested(u, card.listingId, card.needId);
+  const shop = u.pendingShop;
+  u.pendingShop = null;
+  if (shop) return getShopNumber(u, shop.shop, shop.needId);
 }
 
 async function purchaseFailed(p: Purchase, reason: string): Promise<void> {
@@ -3400,10 +3642,10 @@ setInterval(() => {
   if (harare.getUTCDay() === 1 && harare.getUTCHours() >= 8) {
     const week = weekKey(now);
     for (const shop of users.values()) {
-      if (!shop.shop || shop.shopReminded === week) continue;
+      if (!sendsPrices(shop) || shop.shopReminded === week) continue;
       shop.shopReminded = week;
       if (!shop.lastIn || now - shop.lastIn > 23 * 3600_000) continue;
-      void tell(shop.phone, `🏪 Good morning ${shop.shop.name}! Please update this week's prices so shoppers find you. Type PRICES to get your list.`);
+      void tell(shop.phone, `🏪 Good morning ${shop.shop?.name ?? "there"}! Please update this week's prices so shoppers find you. Type PRICES to get your list.`);
     }
   }
 }, 60 * 1000).unref();

@@ -113,6 +113,14 @@ MENU, HI, HELP, TERMS, CREDITS, STOP (alerts off), PHARMACY (apply as a pharmacy
 5. Monday 8am reminder to shops. It only reaches shops that messaged in the last 24 hours until a Meta template is approved.
 6. Data: Supabase table `products`; shop details sit on the shop's user record.
 
+### Phone shops (no price lists; built 30 Nov 2026)
+1. At SHOP sign-up a shop picks **🛒 Grocery / 🔧 Car spares / 📱 Phone shop**. Phone shops get no price list (PRICES explains this) and no Monday price reminder.
+2. A phone search asks **one budget question** (Up to $100 / Up to $300 / More than $300 / Skip, or type an amount).
+3. Results: **people's listings as cards (max 5)**, then **all matching phone shops as one list with no photos** (name, area, hours; up to 10; buyer's area first). Buttons: **📣 Ask all shops / 🔔 Alert me / ✏️ Edit search**.
+4. Tapping a shop shows name, area and hours free. **The number and chat link cost the buyer 1 credit, once per shop** (ledger key `spend:shop:<buyer>:<shop>`); opening the same shop again is free. The shop pays nothing and is told the buyer's first name and what they searched for (never the buyer's number). Out of credits → buy, then the number is sent straight after payment.
+5. **Ask all shops** (once per search, max 10 shops): each shop gets the request (text, budget, town; no buyer name or number) with **Reply with offer / Don't have it**. The shop types one message (phone numbers and links refused); the buyer gets it with **📞 Get number** (1 credit). A shop can reply once per request.
+6. Grocery and spares shop details stay **free** for now (decision pending).
+
 Automatic admin alerts: blocked posts, medicine listing attempts, reports, new ads to approve, pharmacy applications (with Approve/Reject).
 
 ## 3. Infrastructure (where everything lives)
@@ -165,6 +173,7 @@ Automatic admin alerts: blocked posts, medicine listing attempts, reports, new a
 | 21 Nov | **One-message search** (tester feedback: too many steps, compare with Facebook Marketplace) |
 | 21 Nov | Swap message shows the key facts; chat link pre-types a Scoutly hello; "today" and "this week" posts close when their time passes |
 | 28 Nov | **Free credits: 3 at sign-up only.** The weekly 3 free credits (Mondays) stopped. Welcome credits no longer expire. Existing users keep what they have. Out-of-credits messages point to *Buy credits*. Basket compare, if built, costs 1 credit from day one (no free month) |
+| 30 Nov | **Phone shops** (Zolile approved): new shop kind; phone searches ask one budget question, then show people's cards (max 5) plus one photo-free list of phone shops. **Contacting a shop costs the buyer 1 credit** (once per shop; the shop pays nothing). **Ask all shops** sends the request to up to 10 phone shops, which reply in one message; replies are free to read |
 | 28 Nov | **21 grocery products loaded** (PR-003 to PR-023) with photos Zolile supplied, hosted in `public/demo/pr-*.jpg` (served at /img/). Names match exactly what each photo shows; where the size isn't visible the name has no size. RabRoy and Baker's Inn photos were cropped to one product |
 | 25 Nov | **Ratings belong to the seller's profile** (stars and swaps add up across all their listings, so a new listing keeps the seller's reputation). Sellers get **⭐ Ask for rating** (My posts → listing, and after *Mark as sold*); the buyer gets the star question; **one request per swap**; only real swaps can be rated. The buyer's thank-you was dropped to save a message. Sellers are told after every swap to ask for a rating. Found 25 Nov: 3 real swaps, 0 ratings, because nobody was ever asked |
 | 25 Nov | **"Still available?"**: items are checked 14 days after listing (or the last "yes"): *Still for sale / New price / It's sold*. No answer in 3 days → paused with a *Resume* button. Goes through the update template if the seller has been quiet |
