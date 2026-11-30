@@ -535,7 +535,7 @@ async function main(): Promise<void> {
 
     await onboard(SHOP1, "Mai Tino");
     r = await send(SHOP1, { text: "SHOP" });
-    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos[\s\S]*Phone shops answer buyers' requests/), "SHOP explains the deal: prices only, number shown, no address");
+    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos[\s\S]*Phone and hardware shops answer buyers' requests/), "SHOP explains the deal: prices only, number shown, no address");
     r = await send(SHOP1, { text: "Tino's Superette" });
     check(has(r, SHOP1, /What kind of shop/) && has(r, SHOP1, /shopkind:groceries/) && has(r, SHOP1, /shopkind:carparts/) && has(r, SHOP1, /shopkind:phones "📱 Phone shop"/), "shop picks grocery, spares or phones");
     r = await send(SHOP1, { reply: "shopkind:groceries" });
@@ -580,14 +580,17 @@ async function main(): Promise<void> {
     check(has(r, CUSTOMER, /cmp:shops:PR-001/) && !has(r, CUSTOMER, /0786666666|78 666 6666/), "numbers aren't dumped in the comparison itself");
     check(!has(r, CUSTOMER, /cmp:post/), "groceries don't offer 'Ask sellers too'");
     r = await send(CUSTOMER, { reply: "cmp:shops:PR-001" });
+    check(has(r, CUSTOMER, /Tap one to see its area and hours\. A shop's number costs 1 credit/), "the shop list says a number costs 1 credit");
     r = await send(CUSTOMER, { reply: option(r, CUSTOMER, /^cmp:shop:263786666666/) });
-    check(has(r, CUSTOMER, /Spares Hub[\s\S]*📍 Bulawayo CBD[\s\S]*Mon-Sat 8am-5pm[\s\S]*\+263 78 666 6666[\s\S]*wa\.me\/263786666666\?text=Hi%20from%20Scoutly/), "shop details (area, hours, number, chat link) are free");
+    check(has(r, CUSTOMER, /Spares Hub[\s\S]*📍 Bulawayo CBD[\s\S]*Mon-Sat 8am-5pm[\s\S]*for 1 credit/) && !has(r, CUSTOMER, /78 666 6666/), "grocery shop card: area and hours free, the number costs 1 credit");
+    r = await send(CUSTOMER, { reply: option(r, CUSTOMER, /^shopget:263786666666/) });
+    check(has(r, CUSTOMER, /\+263 78 666 6666[\s\S]*wa\.me\/263786666666\?text=Hi%20from%20Scoutly[\s\S]*1 credit used/), "paying 1 credit shows the grocery shop's number and chat link");
     check(!has(r, CUSTOMER, /Fort Street/), "no street address is shown");
     r = await send(CUSTOMER, { text: "brake pads hilux" });
     check(has(r, CUSTOMER, /Brake pads front Toyota Hilux[\s\S]*\$24\.00\* · Spares Hub \(Bulawayo CBD\)/), "spare parts compare the same way");
     check(has(r, CUSTOMER, /cmp:post "🔎 Ask sellers too"/), "spare parts still offer 'Ask sellers too'");
     r = await send(CUSTOMER, { reply: "cmp:shops:PR-003" });
-    check(has(r, CUSTOMER, /🏪 \*Spares Hub\*[\s\S]*📍 Bulawayo CBD/) && !has(r, CUSTOMER, /cheapest first\. Tap one/), "only one shop: Shop details opens it straight away");
+    check(has(r, CUSTOMER, /\*Spares Hub\*[\s\S]*📍 Bulawayo CBD[\s\S]*Already unlocked: no credit used/) && !has(r, CUSTOMER, /cheapest first\. Tap one/), "only one shop: opens straight away, and a shop already paid for stays free");
     await send(CUSTOMER, { text: "MENU" });
     r = await send(CUSTOMER, { text: "toyota hilux 2012" });
     check(!has(r, CUSTOMER, /Brake pads/), "a car search doesn't show spare-part prices");
@@ -612,6 +615,25 @@ async function main(): Promise<void> {
       check(has(r, SHOP4, /TechHub\* is approved/) && has(r, SHOP4, /Ask all shops[\s\S]*free for you/) && !has(r, SHOP4, /Your price list/), "approved phone shop learns how requests work; no price list");
       r = await send(SHOP4, { text: "PRICES" });
       check(has(r, SHOP4, /Phone shops don't send price lists/), "PRICES from a phone shop explains there's no list");
+      // A hardware shop works the same way, for building supplies.
+      const SHOP5 = "263789999999";
+      NAMES[SHOP5] = "SHOP5";
+      await onboard(SHOP5, "Tatenda");
+      await send(SHOP5, { text: "SHOP" });
+      r = await send(SHOP5, { text: "BuildRight Hardware" });
+      check(has(r, SHOP5, /shopkind:hardware "🔨 Hardware shop"/) && has(r, SHOP5, /shopkind:phones/), "shop types come as a list with a hardware option");
+      await send(SHOP5, { reply: "shopkind:hardware" });
+      await send(SHOP5, { text: "Mon-Fri 7am-5pm" });
+      r = await send(SHOP5, { reply: "shoparea:subs" });
+      check(has(r, ADMIN, /BuildRight Hardware \(Hardware shop\)/), "hardware shop application reaches the admin");
+      r = await send(ADMIN, { reply: `shop:ok:${SHOP5}` });
+      check(has(r, SHOP5, /How it works for hardware shops[\s\S]*doors & building supply/) && !has(r, SHOP5, /Your price list/), "approved hardware shop gets requests, not a price list");
+      await send(SHOP5, { text: "MENU" });
+      await send(CUSTOMER, { text: "MENU" });
+      await send(CUSTOMER, { text: "cement 50kg" });
+      r = await send(CUSTOMER, { reply: "qb:skip" });
+      check(has(r, CUSTOMER, /shopc:263789999999:N-\d+ "BuildRight Hardware" – Bulawayo suburbs/) && has(r, CUSTOMER, /askshops:N-/), "a cement search lists the hardware shop with Ask all shops");
+      await send(CUSTOMER, { text: "MENU" });
       await send(ADMIN, { text: "GRANT 0771234567 3" });
       await send(CUSTOMER, { text: "MENU" });
       r = await send(CUSTOMER, { text: "looking for a phone" });

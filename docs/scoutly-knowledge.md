@@ -109,17 +109,16 @@ MENU, HI, HELP, TERMS, CREDITS, STOP (alerts off), PHARMACY (apply as a pharmacy
 1. **Scoutly owns the product list and photos.** Shops never upload pictures.
 2. **Shops join** by typing SHOP, sending their name and opening hours, then picking an area: **Bulawayo CBD / Bulawayo suburbs / Outside Bulawayo**. **No street address is asked for, stored or shown** (privacy). Admin approves (🏪). They're told their WhatsApp number is shown to shoppers.
 3. **Shops send prices only:** typed lines (`Olivine cooking oil 2L 3.80`) or an Excel/CSV file (product column, price column). Small typos match; sizes must match exactly. Unknown products go to the admin to add.
-4. **Shoppers** typing e.g. "cheapest cooking oil" see the product photo and shops cheapest first, with how old each price is. Older than 14 days = ⚠️; older than 30 days = hidden. Each shop line shows its area. Tapping a shop shows area, hours, number and chat link **free (no credits)**. "Ask sellers too" turns it into a normal post. Car searches never show spare-part prices.
+4. **Shoppers** typing e.g. "cheapest cooking oil" see the product photo and shops cheapest first, with how old each price is. Older than 14 days = ⚠️; older than 30 days = hidden. Each shop line shows its area. Tapping a shop shows its area and hours free; **its number and chat link cost the buyer 1 credit, once per shop** (same rule as phone and hardware shops, 30 Nov). "Ask sellers too" turns it into a normal post. Car searches never show spare-part prices.
 5. Monday 8am reminder to shops. It only reaches shops that messaged in the last 24 hours until a Meta template is approved.
 6. Data: Supabase table `products`; shop details sit on the shop's user record.
 
-### Phone shops (no price lists; built 30 Nov 2026)
-1. At SHOP sign-up a shop picks **🛒 Grocery / 🔧 Car spares / 📱 Phone shop**. Phone shops get no price list (PRICES explains this) and no Monday price reminder.
-2. A phone search asks **one budget question** (Up to $100 / Up to $300 / More than $300 / Skip, or type an amount).
-3. Results: **people's listings as cards (max 5)**, then **all matching phone shops as one list with no photos** (name, area, hours; up to 10; buyer's area first). Buttons: **📣 Ask all shops / 🔔 Alert me / ✏️ Edit search**.
+### Phone and hardware shops (no price lists; built 30 Nov 2026)
+1. At SHOP sign-up a shop picks from a list: **🛒 Grocery / 🔧 Car spares / 📱 Phone shop / 🔨 Hardware shop**. Phone and hardware shops get no price list (PRICES explains this) and no Monday price reminder. Hardware shops serve the *Doors & building supply* category (cement, roofing, doors…).
+2. A phone or building-supply search asks **one budget question** (Up to $100 / Up to $300 / More than $300 / Skip, or type an amount).
+3. Results: **people's listings as cards (max 5)**, then **all matching shops as one list with no photos** (name, area, hours; up to 10; buyer's area first). Buttons: **📣 Ask all shops / 🔔 Alert me / ✏️ Edit search**.
 4. Tapping a shop shows name, area and hours free. **The number and chat link cost the buyer 1 credit, once per shop** (ledger key `spend:shop:<buyer>:<shop>`); opening the same shop again is free. The shop pays nothing and is told the buyer's first name and what they searched for (never the buyer's number). Out of credits → buy, then the number is sent straight after payment.
-5. **Ask all shops** (once per search, max 10 shops): each shop gets the request (text, budget, town; no buyer name or number) with **Reply with offer / Don't have it**. The shop types one message (phone numbers and links refused); the buyer gets it with **📞 Get number** (1 credit). A shop can reply once per request.
-6. Grocery and spares shop details stay **free** for now (decision pending).
+5. **Ask all shops** (once per search, max 10 shops of that kind): each shop gets the request (text, budget, town; no buyer name or number) with **Reply with offer / Don't have it**. The shop types one message (phone numbers and links refused); the buyer gets it with **📞 Get number** (1 credit). A shop can reply once per request.
 
 Automatic admin alerts: blocked posts, medicine listing attempts, reports, new ads to approve, pharmacy applications (with Approve/Reject).
 
@@ -173,6 +172,7 @@ Automatic admin alerts: blocked posts, medicine listing attempts, reports, new a
 | 21 Nov | **One-message search** (tester feedback: too many steps, compare with Facebook Marketplace) |
 | 21 Nov | Swap message shows the key facts; chat link pre-types a Scoutly hello; "today" and "this week" posts close when their time passes |
 | 28 Nov | **Free credits: 3 at sign-up only.** The weekly 3 free credits (Mondays) stopped. Welcome credits no longer expire. Existing users keep what they have. Out-of-credits messages point to *Buy credits*. Basket compare, if built, costs 1 credit from day one (no free month) |
+| 30 Nov | **Every shop's number costs the buyer 1 credit** (grocery and spares too, once per shop; the shop pays nothing). **Hardware shops** added the same way as phone shops (Doors & building supply). Costs section corrected: WhatsApp service messages charged after 1,000/month since 1 Oct 2026; Paynow EcoCash/OneMoney 2.5% (Zolile approved) |
 | 30 Nov | **Phone shops** (Zolile approved): new shop kind; phone searches ask one budget question, then show people's cards (max 5) plus one photo-free list of phone shops. **Contacting a shop costs the buyer 1 credit** (once per shop; the shop pays nothing). **Ask all shops** sends the request to up to 10 phone shops, which reply in one message; replies are free to read |
 | 28 Nov | **21 grocery products loaded** (PR-003 to PR-023) with photos Zolile supplied, hosted in `public/demo/pr-*.jpg` (served at /img/). Names match exactly what each photo shows; where the size isn't visible the name has no size. RabRoy and Baker's Inn photos were cropped to one product |
 | 25 Nov | **Ratings belong to the seller's profile** (stars and swaps add up across all their listings, so a new listing keeps the seller's reputation). Sellers get **⭐ Ask for rating** (My posts → listing, and after *Mark as sold*); the buyer gets the star question; **one request per swap**; only real swaps can be rated. The buyer's thank-you was dropped to save a message. Sellers are told after every swap to ask for a rating. Found 25 Nov: 3 real swaps, 0 ratings, because nobody was ever asked |
@@ -242,10 +242,11 @@ Automatic admin alerts: blocked posts, medicine listing attempts, reports, new a
 
 ## 8. Costs (check before quoting; prices change)
 
-- **WhatsApp** (Rest of Africa, checked Nov 2026): marketing template about $0.0225, utility about $0.004. Service replies inside 24 hours are free (1,000 a month free). Click-to-WhatsApp ad chats get a free window of up to 7 days.
+- **WhatsApp** (Zimbabwe = Rest of Africa; checked 29 Nov 2026): since 1 Oct 2026 **service messages are free only for the first 1,000 a month per number**, then charged (about $0.004 each, third-party rate card, unverified on Meta's own card). Utility templates are charged even inside the 24-hour window (about $0.004); marketing about $0.0225. Click-to-WhatsApp ad chats get a free window.
 - **Supabase Free:** 500 MB database, 1 GB storage, 5 GB egress. Pauses after a week of no activity.
 - **Railway:** shared Greens service; check the real bill.
-- **Paynow:** per-transaction commission; check the rate on the Paynow account's fees page.
+- **Paynow** (Paynow fees page, 29 Nov 2026): **EcoCash and OneMoney 2.5%**, Visa/Mastercard 3.5% + 50c, VPayments 1% + 50c. Scoutly absorbs the fee. Don't offer cards on bundles under $5 (the 50c would eat the $1 bundle).
+- **Per paid swap** (2 credits ≈ $0.84): about $0.74 left after Paynow (~2c) and WhatsApp messages (~8c).
 
 ## 9. Related projects (in the other Claude project, "WhatsApp Based Health App")
 

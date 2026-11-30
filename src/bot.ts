@@ -764,7 +764,7 @@ async function conversation(m: Incoming): Promise<void> {
   }
   if (id.startsWith("cmp:p:")) return showProductPrices(u, id.slice(6));
   if (id.startsWith("cmp:shops:")) return listProductShops(u, id.slice(10));
-  if (id.startsWith("cmp:shop:")) return showShop(u, id.slice(9));
+  if (id.startsWith("cmp:shop:")) return showShopCard(u, id.slice(9), null); // number costs 1 credit, like every shop
   if (id === "cmp:post") return u.draft.text ? (u.draft.category ? createNeed(u) : askAnyCategory(u)) : showMenu(u, "Type what you're looking for.");
   {
     const m = id.match(/^edit:(budget|cat|any|here):(N-\d+)$/);
@@ -1554,15 +1554,15 @@ function tidyShopData(): void {
 
 /** Shops only say which area they're in. No street address is asked for, stored or shown. */
 type ShopArea = "cbd" | "subs" | "out";
-type ShopKind = "groceries" | "carparts" | "phones";
-const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carparts: "Car spares shop", phones: "Phone shop" };
+type ShopKind = "groceries" | "carparts" | "phones" | "hardware";
+const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carparts: "Car spares shop", phones: "Phone shop", hardware: "Hardware shop" };
 
 /**
  * Shops that don't send price lists. Buyers searching that category see them as one list (no
  * photos), pay 1 credit for a shop's number, and can send their request to all of them.
  * Kind → the listing category they serve.
  */
-const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones" };
+const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones", hardware: "building" };
 const SHOP_CONTACT_COST = 1; // buyer pays this once per shop; the shop pays nothing
 const SHOP_ASK_MAX = 10; // shops one "Ask all shops" reaches
 const PEOPLE_CARDS_WITH_SHOPS = 5; // fewer photos when a shop list follows
@@ -1654,11 +1654,18 @@ async function adminProductPhoto(admin: string, mediaId: string, caption: string
 
 async function askShopKind(u: User): Promise<void> {
   await prompt(u, () =>
-    wa.sendButtons(u.phone, "*Step 2 of 4:* What kind of shop is it?", [
-      { id: "shopkind:groceries", title: "🛒 Grocery shop" },
-      { id: "shopkind:carparts", title: "🔧 Car spares shop" },
-      { id: "shopkind:phones", title: "📱 Phone shop" },
-    ]),
+    wa.sendList(
+      u.phone,
+      "*Step 2 of 4:* What kind of shop is it?",
+      "Choose",
+      [
+        { id: "shopkind:groceries", title: "🛒 Grocery shop", description: "You send prices; shoppers compare" },
+        { id: "shopkind:carparts", title: "🔧 Car spares shop", description: "You send prices; drivers compare" },
+        { id: "shopkind:phones", title: "📱 Phone shop", description: "Buyers' requests come to you" },
+        { id: "shopkind:hardware", title: "🔨 Hardware shop", description: "Building supplies: buyers' requests come to you" },
+      ],
+      "Shop type",
+    ),
   );
 }
 
@@ -1686,7 +1693,7 @@ async function askShopDetails(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendText(
       u.phone,
-      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone shops answer buyers' requests.\n\n*Step 1 of 4:* What's your shop called? Just the name.",
+      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone and hardware shops answer buyers' requests.\n\n*Step 1 of 4:* What's your shop called? Just the name.",
     ),
   );
 }
@@ -1750,7 +1757,7 @@ async function sendPriceList(u: User): Promise<void> {
 }
 
 async function askShopPrices(u: User): Promise<void> {
-  if (!sendsPrices(u)) return void (await wa.sendText(u.phone, "Phone shops don't send price lists. Buyers' requests come to you here: reply with what you have and the price."));
+  if (!sendsPrices(u)) return void (await wa.sendText(u.phone, `${SHOP_KINDS[u.shop?.kind ?? "phones"]}s don't send price lists. Buyers' requests come to you here: reply with what you have and the price.`));
   return sendPriceList(u);
 }
 
@@ -1855,10 +1862,10 @@ async function listProductShops(u: User, productId: string): Promise<void> {
   const p = products.get(productId);
   if (!p) return showMenu(u, "That product isn't listed any more.");
   const live = livePrices(p);
-  if (live.length === 1) return showShop(u, live[0]!.shop); // one shop: skip the list (saves a tap and a message)
+  if (live.length === 1) return showShopCard(u, live[0]!.shop, null); // one shop: skip the list (saves a tap and a message)
   await wa.sendList(
     u.phone,
-    `Shops with *${fit(p.name, 50)}*, cheapest first. Tap one for the area, hours and number.`,
+    `Shops with *${fit(p.name, 50)}*, cheapest first. Tap one to see its area and hours. A shop's number costs ${credits(SHOP_CONTACT_COST)}.`,
     "Shops",
     livePrices(p).slice(0, 10).map((x) => ({ id: `cmp:shop:${x.shop}`, title: fit(users.get(x.shop)?.shop?.name ?? nameOf(x.shop), 24), description: fit(`${formatUsd(x.cents)}${users.get(x.shop)?.shop?.area ? ` · ${SHOP_AREAS[users.get(x.shop)!.shop!.area!]}` : ""} · ${ageLabel(x.at)}`, 72) })),
     "Shops",
