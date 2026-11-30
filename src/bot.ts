@@ -75,7 +75,7 @@ type Step =
   | "CAT_KIND" | "CAT_PICK"
   | "FIND_TEXT" | "FIND_BUDGET" | "QUICK_BUDGET" | "SHOP_OFFER" | "FIND_WHEN" | "FIND_DATE" | "FIND_WHERE" | "FIND_CONFIRM"
   | "SELL_TITLE" | "SELL_MILEAGE" | "SELL_DESC" | "SELL_COND" | "SELL_PRICE" | "SELL_PHOTOS" | "SELL_COVER" | "SELL_CONFIRM"
-  | "QUOTE_TEXT" | "PHARM_DETAILS" | "SUPPORT_MSG" | "STILL_PRICE" | "SHOP_DETAILS" | "SHOP_KIND" | "SHOP_HOURS" | "SHOP_AREA" | "SHOP_PRICES"
+  | "QUOTE_TEXT" | "PHARM_DETAILS" | "SUPPORT_MSG" | "STILL_PRICE" | "SHOP_DETAILS" | "SHOP_KIND" | "SHOP_HOURS" | "SHOP_AREA" | "SHOP_PHOTO" | "SHOP_PRICES"
   | "AD_TEXT" | "AD_PHOTO" | "AD_WHERE" | "AD_CONFIRM"
   | "BUY_PAYER" | "BUY_OTHER_NUMBER" | "BUY_WAIT";
 
@@ -121,12 +121,13 @@ interface User {
   verified: boolean;
   pharmacy?: { details: string; approvedAt: number } | null; // licensed pharmacy, approved by admin
   pharmacyApplication?: string | null;
-  shop?: { name: string; details: string; area?: ShopArea; kind?: ShopKind; approvedAt: number } | null; // approved shop: sends prices
+  shop?: { name: string; details: string; area?: ShopArea; kind?: ShopKind; photo?: string; approvedAt: number } | null; // approved shop: sends prices
   shopApplication?: string | null; // shop name while applying
   shopHours?: string | null; // opening hours while applying
   shopKind?: ShopKind | null; // grocery or spares shop, while applying
   heldPrices?: { name: string; cents: number; at: number }[]; // prices for products not on the list yet
   shopArea?: ShopArea | null; // area picked while applying (no street address is ever stored)
+  shopPhoto?: string | null; // shop front or logo sent while applying (required)
   shopReminded?: string; // week of the last "update your prices" reminder
   lastIn?: number; // when they last messaged us (WhatsApp only allows free-form replies for 24h)
   held?: { payload: Record<string, unknown>; at: number }[]; // messages waiting until they're back in the 24-hour window
@@ -686,6 +687,7 @@ async function conversation(m: Incoming): Promise<void> {
   // ---- photos
   if (m.kind === "image") {
     if (u.step === "PROF_PHOTO") return addProfilePhoto(u, m.mediaId);
+    if (u.step === "SHOP_PHOTO") return addShopPhoto(u, m.mediaId);
     if (u.step === "SELL_PHOTOS") return addListingPhoto(u, m.mediaId);
     if (u.step === "AD_PHOTO") return addAdPhoto(u, m.mediaId);
     return void (await wa.sendText(to, "Nice photo! To show it to buyers, list your item: type MENU → Sell or offer."));
@@ -747,9 +749,12 @@ async function conversation(m: Incoming): Promise<void> {
   if (id.startsWith("shopkind:") && u.step === "SHOP_KIND" && SHOP_KINDS[id.slice(9) as ShopKind]) {
     u.shopKind = id.slice(9) as ShopKind;
     u.step = "SHOP_HOURS";
-    return void (await prompt(u, () => wa.sendText(u.phone, `*Step 3 of 4:* What are *${u.shopApplication ?? "your shop"}*'s opening hours?\n\nFor example: _Mon to Sat 7am to 8pm, Sun 8am to 1pm_`)));
+    return void (await prompt(u, () => wa.sendText(u.phone, `*Step 3 of 5:* What are *${u.shopApplication ?? "your shop"}*'s opening hours?\n\nFor example: _Mon to Sat 7am to 8pm, Sun 8am to 1pm_`)));
   }
-  if (id.startsWith("shoparea:") && u.step === "SHOP_AREA" && SHOP_AREAS[id.slice(9) as ShopArea]) return submitShop(u, id.slice(9) as ShopArea);
+  if (id.startsWith("shoparea:") && u.step === "SHOP_AREA" && SHOP_AREAS[id.slice(9) as ShopArea]) {
+    u.shopArea = id.slice(9) as ShopArea;
+    return askShopPhoto(u);
+  }
   if (id === "support:new") return askSupport(u);
   if (id.startsWith("askrate:pick:")) return pickRatingRequest(u, id.slice(13));
   if (id.startsWith("askrate:")) return requestRating(u, id.slice(8));
@@ -851,6 +856,9 @@ async function conversation(m: Incoming): Promise<void> {
     }
     case "SHOP_AREA": {
       return void (await askShopArea(u));
+    }
+    case "SHOP_PHOTO": {
+      return void (await wa.sendText(to, "Please send a *photo* of your shop front or logo (tap 📎 or 📷). We need it before we can check your shop. Type MENU to do it later."));
     }
     case "SHOP_PRICES": {
       return updateShopPrices(u, text.split(/\n/));
@@ -1656,7 +1664,7 @@ async function askShopKind(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendList(
       u.phone,
-      "*Step 2 of 4:* What kind of shop is it?",
+      "*Step 2 of 5:* What kind of shop is it?",
       "Choose",
       [
         { id: "shopkind:groceries", title: "🛒 Grocery shop", description: "You send prices; shoppers compare" },
@@ -1671,20 +1679,41 @@ async function askShopKind(u: User): Promise<void> {
 
 async function askShopArea(u: User): Promise<void> {
   await prompt(u, () =>
-    wa.sendButtons(u.phone, "*Step 4 of 4:* Where is your shop?", (Object.keys(SHOP_AREAS) as ShopArea[]).map((k) => ({ id: `shoparea:${k}`, title: SHOP_AREAS[k] }))),
+    wa.sendButtons(u.phone, "*Step 4 of 5:* Where is your shop?", (Object.keys(SHOP_AREAS) as ShopArea[]).map((k) => ({ id: `shoparea:${k}`, title: SHOP_AREAS[k] }))),
   );
 }
 
-async function submitShop(u: User, area: ShopArea): Promise<void> {
-  u.shopArea = area;
+async function askShopPhoto(u: User): Promise<void> {
+  u.step = "SHOP_PHOTO";
+  await prompt(u, () =>
+    wa.sendText(u.phone, `*Step 5 of 5:* Send a photo of *${u.shopApplication ?? "your shop"}*: the shop front or your logo (tap 📎 or 📷).\n\nBuyers see it when they tap your shop, so a clear photo builds trust.`),
+  );
+}
+
+async function addShopPhoto(u: User, mediaId: string): Promise<void> {
+  const link = await savePhoto(mediaId);
+  if (!link) return void (await wa.sendText(u.phone, "Sorry, that photo didn't come through. Please send it again."));
+  u.shopPhoto = link;
+  return submitShop(u);
+}
+
+/** The application goes to the admin with the shop photo on top (and the owner's profile photo first, if they have one). */
+async function submitShop(u: User): Promise<void> {
+  const area = u.shopArea ?? "cbd";
   u.step = "MENU";
   track("shop_applied", u.phone, { area });
   await wa.sendText(u.phone, "Thank you 🙏 We'll check your shop and reply here, usually within a day.");
-  if (env.ADMIN_PHONE)
-    await wa.sendButtons(env.ADMIN_PHONE, `🏪 *Shop application*\nFrom: ${nameOf(u.phone)} ${prettyPhone(u.phone)}\n🏪 ${u.shopApplication ?? ""} (${SHOP_KINDS[u.shopKind ?? "groceries"]})\n🕒 ${u.shopHours ?? ""}\n📍 ${SHOP_AREAS[area]}`, [
+  if (!env.ADMIN_PHONE) return;
+  if (u.profile?.photo) await wa.sendImageLink(env.ADMIN_PHONE, u.profile.photo, `👤 Owner's profile photo: ${u.profile.name} (${prettyPhone(u.phone)})`);
+  await wa.sendButtons(
+    env.ADMIN_PHONE,
+    `🏪 *Shop application*\nFrom: ${nameOf(u.phone)} ${prettyPhone(u.phone)}\n🏪 ${u.shopApplication ?? ""} (${SHOP_KINDS[u.shopKind ?? "groceries"]})\n🕒 ${u.shopHours ?? ""}\n📍 ${SHOP_AREAS[area]}${u.shop ? `\n\nAlready a shop: ${u.shop.name} (${SHOP_KINDS[u.shop.kind ?? "groceries"]}). Approving switches it to this.` : ""}`,
+    [
       { id: `shop:ok:${u.phone}`, title: "Approve" },
       { id: `shop:no:${u.phone}`, title: "Reject" },
-    ]);
+    ],
+    u.shopPhoto ? { imageUrl: u.shopPhoto } : {},
+  );
 }
 
 async function askShopDetails(u: User): Promise<void> {
@@ -1693,7 +1722,7 @@ async function askShopDetails(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendText(
       u.phone,
-      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone and hardware shops answer buyers' requests.\n\n*Step 1 of 4:* What's your shop called? Just the name.",
+      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone and hardware shops answer buyers' requests.\n\n*Step 1 of 5:* What's your shop called? Just the name.",
     ),
   );
 }
@@ -1706,7 +1735,8 @@ async function reviewShop(admin: string, phone: string, approve: boolean): Promi
     const details = p.shopHours ?? p.shop?.details ?? "";
     const area = p.shopArea ?? p.shop?.area;
     const kind = p.shopKind ?? p.shop?.kind ?? "groceries";
-    p.shop = { name, details, kind, ...(area ? { area } : {}), approvedAt: Date.now() };
+    const photo = p.shopPhoto ?? p.shop?.photo;
+    p.shop = { name, details, kind, ...(area ? { area } : {}), ...(photo ? { photo } : {}), approvedAt: Date.now() };
     track("shop_approved", phone, {});
     await wa.sendText(admin, `✅ ${name} is now a shop.`);
     await tell(phone, `✅ *${name}* is approved as a shop on ${env.APP_NAME}.`);
@@ -1725,6 +1755,7 @@ async function reviewShop(admin: string, phone: string, approve: boolean): Promi
   p.shopHours = null;
   p.shopKind = null;
   p.shopArea = null;
+  p.shopPhoto = null;
 }
 
 const PRICE_HELP =
@@ -2388,6 +2419,7 @@ async function showShopCard(u: User, shopPhone: string, needId: string | null): 
       { id: `shopget:${shopPhone}:${needId ?? "-"}`, title: "📞 Get number" },
       { id: "menu:main", title: "Main menu" },
     ],
+    s.photo ? { imageUrl: s.photo } : {},
   );
 }
 

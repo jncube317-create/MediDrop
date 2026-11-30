@@ -543,6 +543,11 @@ async function main(): Promise<void> {
     r = await send(SHOP1, { text: "open 7am to 8pm daily" });
     check(has(r, SHOP1, /Where is your shop/) && has(r, SHOP1, /shoparea:cbd "Bulawayo CBD"/) && has(r, SHOP1, /shoparea:out "Outside Bulawayo"/), "shop picks an area instead of an address");
     r = await send(SHOP1, { reply: "shoparea:subs" });
+    check(has(r, SHOP1, /Step 5 of 5:\* Send a photo of \*Tino's Superette\*: the shop front or your logo/) && !has(r, ADMIN, /Shop application/), "step 5 asks for a shop photo before anything reaches the admin");
+    r = await send(SHOP1, { text: "no photo sorry" });
+    check(has(r, SHOP1, /Please send a \*photo\* of your shop front/), "the shop photo is required");
+    r = await send(SHOP1, { image: "media-31" }, 700);
+    check(has(r, ADMIN, /^\[image\] [^ ]+\.jpg · 👤 Owner's profile photo: Mai Tino/m) && has(r, ADMIN, /^\[photo [a-f0-9-]{36}\.jpg\] 🏪 \*Shop application\*/m), "admin sees the owner's profile photo, then the application with the shop photo");
     check(has(r, SHOP1, /check your shop/) && has(r, ADMIN, /Shop application[\s\S]*🏪 Tino's Superette \(Grocery shop\)\n🕒 open 7am to 8pm daily\n📍 Bulawayo suburbs/), "shop application (with area) goes to admin");
     r = await send(ADMIN, { reply: option(r, ADMIN, /^shop:ok:\d+/) });
     check(has(r, SHOP1, /Tino's Superette\* is approved/) && has(r, SHOP1, /Your price list\* \(2 products\)[\s\S]*tap \*Copy\*/), "approved shop gets its price list");
@@ -569,6 +574,7 @@ async function main(): Promise<void> {
     await send(SHOP2, { reply: "shopkind:carparts" });
     await send(SHOP2, { text: "Mon-Sat 8am-5pm" });
     await send(SHOP2, { reply: "shoparea:cbd" });
+    await send(SHOP2, { image: "media-32" }, 700);
     await send(ADMIN, { text: "SHOP 0786666666" });
     r = await send(SHOP2, { doc: "prices.xlsx" });
     check(has(r, SHOP2, /3 prices updated[\s\S]*Brake pads[\s\S]*\$24\.00/), "shop's Excel price list is read");
@@ -609,7 +615,8 @@ async function main(): Promise<void> {
       r = await send(SHOP4, { reply: "shopkind:phones" });
       check(has(r, SHOP4, /opening hours/), "phone shop: hours asked next");
       await send(SHOP4, { text: "Mon-Sat 8am-6pm" });
-      r = await send(SHOP4, { reply: "shoparea:cbd" });
+      await send(SHOP4, { reply: "shoparea:cbd" });
+      r = await send(SHOP4, { image: "media-33" }, 700);
       check(has(r, ADMIN, /🏪 TechHub \(Phone shop\)/), "phone shop application reaches the admin");
       r = await send(ADMIN, { reply: `shop:ok:${SHOP4}` });
       check(has(r, SHOP4, /TechHub\* is approved/) && has(r, SHOP4, /Ask all shops[\s\S]*free for you/) && !has(r, SHOP4, /Your price list/), "approved phone shop learns how requests work; no price list");
@@ -624,7 +631,8 @@ async function main(): Promise<void> {
       check(has(r, SHOP5, /shopkind:hardware "🔨 Hardware shop"/) && has(r, SHOP5, /shopkind:phones/), "shop types come as a list with a hardware option");
       await send(SHOP5, { reply: "shopkind:hardware" });
       await send(SHOP5, { text: "Mon-Fri 7am-5pm" });
-      r = await send(SHOP5, { reply: "shoparea:subs" });
+      await send(SHOP5, { reply: "shoparea:subs" });
+      r = await send(SHOP5, { image: "media-34" }, 700);
       check(has(r, ADMIN, /BuildRight Hardware \(Hardware shop\)/), "hardware shop application reaches the admin");
       r = await send(ADMIN, { reply: `shop:ok:${SHOP5}` });
       check(has(r, SHOP5, /How it works for hardware shops[\s\S]*doors & building supply/) && !has(r, SHOP5, /Your price list/), "approved hardware shop gets requests, not a price list");
@@ -644,6 +652,7 @@ async function main(): Promise<void> {
       check(!has(r, CUSTOMER, /78 888 8888|0788888888|wa\.me\/263788888888/), "no shop number before paying");
       check(Boolean(needId) && has(r, CUSTOMER, /Phones[^\n]*up to \$300/), "results offer Ask all shops and show the budget");
       r = await send(CUSTOMER, { reply: `shopc:263788888888:${needId}` });
+      check(has(r, CUSTOMER, /^\[photo [a-f0-9-]{36}\.jpg\] 🏪 \*TechHub\*/m), "buyers see the shop's photo on its card");
       check(has(r, CUSTOMER, /🏪 \*TechHub\*\n📍 Bulawayo CBD\n🕒 Mon-Sat 8am-6pm[\s\S]*for 1 credit/) && has(r, CUSTOMER, /shopget:263788888888:/) && !has(r, CUSTOMER, /78 888 8888/), "shop card: area and hours free, the number costs 1 credit");
       r = await send(CUSTOMER, { reply: `askshops:${needId}` });
       check(has(r, CUSTOMER, /Sent to 1 shop/) && has(r, SHOP4, /Buyer request · Phones[\s\S]*"looking for a phone"[\s\S]*up to \$300/) && has(r, SHOP4, /sreq:yes:N-\d+ "Reply with offer"/), "Ask all shops sends the request to the phone shops");
@@ -714,7 +723,7 @@ async function main(): Promise<void> {
       r = await send(SHOP3, { reply: "city:byo" });
       check(has(r, SHOP3, /Shop owner:\* send your prices/), "sign-up explains the shop option");
       r = await send(SHOP3, { reply: "role:shop" });
-      check(has(r, SHOP3, /List your shop's prices on Scoutly[\s\S]*Step 1 of 4/), "'I own a shop' opens the shop application straight away");
+      check(has(r, SHOP3, /List your shop's prices on Scoutly[\s\S]*Step 1 of 5/), "'I own a shop' opens the shop application straight away");
       await send(SHOP3, { text: "MENU" });
     }
 
