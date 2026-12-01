@@ -33,7 +33,19 @@ const STOPWORDS = new Set([
   "buy", "sell", "selling", "ngiyacela", "please", "pre", "loved", "preloved", "second", "hand", "secondhand",
   "budget", "sale", "price", "condition", "excellent", "brand", "working", "quality", "affordable", "nice",
   "big", "small", "usd", "dollars", "negotiable", "neg", "very", "still", "like", "have", "has", "one",
+  // Words every service uses: sharing one of these says nothing about the job (a borehole driller once got a
+  // T-shirt printing job because both said "services").
+  "service", "services", "servicing", "solution", "solutions", "install", "installation", "installations",
+  "installer", "repair", "repairs", "work", "works", "job", "jobs", "company", "professional", "general", "all",
+  "best", "available", "contact", "call", "guy", "boy", "man", "lady", "person", "people", "experienced", "expert",
+  "reliable", "fast", "done", "doing", "get", "got", "also", "are", "but", "not", "will", "just", "more", "other", "something", "else",
 ]);
+
+/**
+ * Catch-all categories ("Something else"): a shared category means nothing there, so a listing only
+ * matches a post when they share a real word (a garden-boy job must never reach a borehole driller).
+ */
+const CATCH_ALL = new Set(["other"]);
 
 /** "fridges" and "fridge" should match: drop a plural s (not "ss", e.g. "glass"). */
 const stem = (w: string) => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
@@ -57,15 +69,27 @@ export function eligible(need: NeedLike, l: ListingLike): boolean {
   if (!l.active || l.sold) return false;
   if (l.owner === need.owner) return false;
   if (!(need.anywhere || l.nationwide || l.city === need.city)) return false;
-  if (l.category === need.category) return true;
+  if (l.category === need.category && !CATCH_ALL.has(l.category)) return true;
   const sameKind = need.kind !== undefined && need.kind === l.kind;
-  return sameKind && overlap(need, l) >= 1;
+  if (!sameKind) return false;
+  // Same catch-all category: one real shared word. Another category: items need one shared word (a fridge
+  // listed under Furniture), services two, because a job is pushed to the provider (a garden-boy job once
+  // reached an event venue just because both said "garden").
+  const needed = l.category === need.category || need.kind !== "service" ? 1 : 2;
+  return overlap(need, l) >= needed;
 }
 
 /** Shared words between the post and the listing (0-3). */
 export function overlap(need: NeedLike, l: ListingLike): number {
-  const words = new Set(keywords(`${l.title} ${l.text}`));
-  return Math.min(keywords(need.text).filter((w) => words.has(w)).length, 3);
+  const words = keywords(`${l.title} ${l.text}`);
+  return Math.min(keywords(need.text).filter((w) => words.some((x) => sameWord(w, x))).length, 3);
+}
+
+/** Exact, or one is the start of the other at 5+ letters: "garden"/"gardener", "print"/"printing". */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 5 && long.startsWith(short);
 }
 
 /**

@@ -338,6 +338,7 @@ export async function initState(): Promise<void> {
     tplCount = saved.tplCount ?? 0;
     msgWarned = saved.msgWarned ?? 0;
     tidyShopData();
+    withdrawUnrelatedLeads();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
     // Keep the free Supabase project awake: it pauses after a quiet week. A tiny write every 6 hours.
@@ -1548,6 +1549,22 @@ async function showMarketPage(u: User, category: string, anywhere: boolean, page
 // ---------------------------------------------------------------- shops and price comparison
 
 /** One-off clean-up of early test data: brackets in product names, opening hours typed into a shop name. */
+/**
+ * Job offers that no longer pass the matching rules (e.g. sent under an older, looser rule) are withdrawn
+ * at start-up. Offered jobs hold no credits, so nothing needs refunding.
+ */
+function withdrawUnrelatedLeads(): void {
+  for (const lead of leads.values()) {
+    if (lead.status !== "OFFERED" || lead.origin !== "need") continue;
+    const need = lead.needId ? needs.get(lead.needId) : undefined;
+    const l = listings.get(lead.offerId);
+    if (need && l && !eligible({ ...need, kind: getCategory(need.category)?.kind }, l)) {
+      moveLead(lead, "EXPIRED");
+      console.log(`[LEADS] ${lead.id} withdrawn: ${l.id} doesn't match ${need.id}`);
+    }
+  }
+}
+
 function tidyShopData(): void {
   for (const p of products.values()) p.name = cleanProductName(p.name);
   for (const u of users.values()) {
@@ -2806,6 +2823,11 @@ async function providerResponds(u: User, leadId: string, yes: boolean): Promise<
   if (!need || need.status !== "OPEN") {
     moveLead(lead, "EXPIRED");
     return void (await wa.sendText(to, "Sorry, the customer has already found someone or closed this post."));
+  }
+  const offer = listings.get(lead.offerId);
+  if (offer && !eligible({ ...need, kind: getCategory(need.category)?.kind }, offer)) {
+    moveLead(lead, "EXPIRED");
+    return void (await wa.sendText(to, "Sorry, this job doesn't match your service, so it has been withdrawn. You haven't been charged."));
   }
   if (!yes) {
     moveLead(lead, "PASSED");

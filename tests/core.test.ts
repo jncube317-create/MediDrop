@@ -18,6 +18,25 @@ const need: NeedLike = { owner: "buyer", category: "cars", city: "byo", anywhere
 
 // ---------------------------------------------------------------- matching
 
+test("unrelated jobs never reach a provider (real case: a borehole driller got a garden-boy and a T-shirt job)", () => {
+  const borehole = listing({
+    id: "O-538", kind: "service", category: "other", title: "Hidliza · Something else",
+    text: "All Borehole Services Survey Drilling Flushing Borehole solar installation",
+  });
+  const garden: NeedLike = { owner: "c1", kind: "service", category: "other", city: "byo", anywhere: false, text: "Looking for a garden boy", budgetCents: null };
+  const tshirt: NeedLike = { owner: "c2", kind: "service", category: "printing", city: "byo", anywhere: false, text: "Im looking for tshirt printing services", budgetCents: null };
+  assert.ok(!eligible(garden, borehole), "same catch-all category alone is not a match");
+  assert.ok(!eligible(tshirt, borehole), "sharing only the word 'services' is not a match");
+  const boreholeJob: NeedLike = { ...garden, text: "Need a borehole drilled at my house" };
+  assert.ok(eligible(boreholeJob, borehole), "a real borehole job still reaches the driller");
+  const gardener = listing({ id: "O-9", kind: "service", category: "other", title: "Gardener", text: "Lawn mowing and garden care" });
+  assert.ok(eligible(garden, gardener), "a garden-boy job reaches a gardener (garden ≈ gardener)");
+  const printer = listing({ id: "P-1", kind: "service", category: "printing", title: "T-shirt printing", text: "Branding and prints" });
+  assert.ok(eligible(tshirt, printer), "same specific category still matches without shared words");
+  const venue = listing({ id: "S-9", kind: "service", category: "events", title: "Hillside Event Garden", text: "Garden venue near town for up to 60 people." });
+  assert.ok(!eligible(garden, venue), "a garden-boy job doesn't reach an event venue over one shared word");
+});
+
 test("keywords drop filler words, numbers and short words", () => {
   assert.deepEqual(keywords("I need someone to FIX my wardrobe door under 3000"), ["wardrobe", "door"]);
 });
