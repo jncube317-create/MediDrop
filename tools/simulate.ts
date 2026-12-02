@@ -1025,6 +1025,15 @@ async function main(): Promise<void> {
       n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
       check(!has(n, NEW2, /Kutsvaga uye kuisa/) && has(n, NEW2, /How .*works/i), "after 5 AI replies a day, the fixed help text is used (keeps costs small)");
       await send(NEW2, { text: "MENU" });
+      // ---- nobody selling a bed: carpenters who can make one get it as a job
+      await send(BUYER2, { text: "MENU" });
+      n = await send(BUYER2, { text: "Looking for a wooden bed" });
+      check(has(n, BUYER2, /Three seater sofa/) && has(n, BUYER2, /Not quite what you want\? We've also sent your request to 1 provider \(carpenters\) who can \*make\* it/), "no bed for sale (only a sofa): carpenters get it as a made-to-order job too");
+      check(!has(n, ADMIN, /Nobody found yet[\s\S]*wooden bed/), "the admin isn't asked to hand-match it (a carpenter has it)");
+      await sleep(2500);
+      n = flush();
+      check(has(n, BUYER2, /sent a quote/), "the carpenter's quote reaches the buyer");
+      await send(BUYER2, { text: "MENU" });
       n = await send(ADMIN, { text: "STATS" });
       check(has(n, ADMIN, /🤖 AI reads today: \d+ \/ 500 \(⚠️ 1 failed\)/), "STATS shows AI reads today, the daily cap and failures (the slow one)");
     }

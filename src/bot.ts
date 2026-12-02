@@ -46,7 +46,7 @@ import {
   medicineWord,
 } from "./data";
 import { Ledger, type Entry } from "./credits";
-import { LEVEL_ICON, eligible, level, profileScore, quoteCents, rankItems, rankProviders, sellerStats } from "./match";
+import { LEVEL_ICON, eligible, level, overlap, profileScore, quoteCents, rankItems, rankProviders, sellerStats } from "./match";
 import { chatLink, isOpen, isStale, moveLead, prettyPhone, type Lead } from "./leads";
 import { formatUsd } from "./money";
 import { checkPayment, startPayment } from "./pay";
@@ -2628,6 +2628,15 @@ function pickAd(category: string, city: string): Ad | null {
 }
 
 async function showItemCards(u: User, need: Need): Promise<void> {
+  await showItemCardsNow(u, need);
+  // Cards shown, but none is the actual thing ("wooden bed" vs a sofa): makers get it too.
+  const makersCat = MADE_TO_ORDER[need.category];
+  if (!makersCat || need.also?.includes(makersCat)) return;
+  const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), CARDS_PER_RESULT);
+  if (found.length && found.every((l) => overlap({ ...need, kind: "item" }, l) === 0)) await sendToMakers(u, need, true);
+}
+
+async function showItemCardsNow(u: User, need: Need): Promise<void> {
   const shops = shopsFor(need.category, need.anywhere ? null : need.city, u.phone);
   const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), shops.length ? PEOPLE_CARDS_WITH_SHOPS : CARDS_PER_RESULT);
   const ad = pickAd(need.category, need.city);
@@ -2641,6 +2650,9 @@ async function showItemCards(u: User, need: Need): Promise<void> {
   }
   if (found.length === 0) {
     if (ad) await sendAdCard(u.phone, ad);
+    // Nobody selling it: people who can MAKE it get it as a job ("mbheda" → carpenters). Zolile, 2 Dec.
+    const makers = await sendToMakers(u, need);
+    if (makers) return;
     void alertNoMatch(u, need);
     if (need.category === "groceries" || need.category === "carparts")
       return void (await wa.sendButtons(
@@ -2733,6 +2745,30 @@ async function alertNoMatch(u: User, need: Need): Promise<void> {
 
 async function sendAdCard(to: string, ad: Ad): Promise<void> {
   await wa.sendButtons(to, `📣 *Sponsored*\n${ad.text}`, [{ id: `adtap:${ad.id}`, title: "Contact them" }], ad.photo ? { imageUrl: ad.photo } : {});
+}
+
+/** Item categories where a service provider can make the thing to order. */
+const MADE_TO_ORDER: Record<string, string> = { furniture: "carpentry" };
+
+/**
+ * When nobody is selling an item, send the request to people who can make it, as a job with quotes.
+ * Returns how many got it (0 = none listed, the normal "nobody yet" path carries on).
+ */
+async function sendToMakers(u: User, need: Need, afterCards = false): Promise<number> {
+  const makersCat = MADE_TO_ORDER[need.category];
+  if (!makersCat) return 0;
+  const withMakers = { ...need, also: [...new Set([...(need.also ?? []), makersCat])] };
+  const matches = rankProviders({ ...withMakers, kind: "service" }, [...listings.values()].filter((l) => l.kind === "service" && l.category === makersCat), new Set(), LEADS_PER_NEED);
+  if (!matches.length) return 0;
+  need.also = withMakers.also; // so the job stays valid when they reply
+  const people = getCategory(makersCat)?.people ?? "makers";
+  track("sent_to_makers", u.phone, { category: need.category, makers: makersCat, count: matches.length });
+  await wa.sendText(
+    u.phone,
+    `${afterCards ? `🪚 Not quite what you want? We've also sent your request to ${plural(matches.length, "provider")} (${people}) who can *make* it for you.` : `🔎 ${searchLine(need)}\n\nNobody is selling one ${need.anywhere ? "on Scoutly" : `in ${cityName(need.city)}`} right now, so we've sent your request to ${plural(matches.length, "provider")} (${people}) who can *make* it for you.`}\n\nTheir quotes will arrive here, and you choose who to swap numbers with. Your number stays private until then.`,
+  );
+  for (const l of matches) await createProviderLead(need, l);
+  return matches.length;
 }
 
 async function sendToProviders(u: User, need: Need): Promise<void> {
@@ -3230,7 +3266,7 @@ async function createProviderLead(need: Need, l: Listing): Promise<void> {
   }
   await wa.sendButtons(
     lead.provider,
-    `📣 *New job · ${catName(need.category)}*\n\n"${need.text}"\n💵 Budget: ${budgetOf(need) ?? "not given"}\n⏱ ${whenLabel(need)}\n📍 ${cityName(need.city)}\n\nSend a quote and we'll show them your profile. You use ${credits(lead.cost)} only if they accept.\nYour balance: ${credits(ledger.balance(lead.provider))}.`,
+    `📣 *New job · ${need.kind === "item" ? `${catName(l.category)} (made to order)` : catName(need.category)}*\n\n"${need.text}"\n💵 Budget: ${budgetOf(need) ?? "not given"}\n⏱ ${whenLabel(need)}\n📍 ${cityName(need.city)}\n\nSend a quote and we'll show them your profile. You use ${credits(lead.cost)} only if they accept.\nYour balance: ${credits(ledger.balance(lead.provider))}.`,
     [
       { id: `lead:yes:${lead.id}`, title: "Send a quote" },
       { id: `lead:no:${lead.id}`, title: "Not for me" },
