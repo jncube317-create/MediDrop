@@ -29,7 +29,34 @@ let wamidSeq = 0;
 const NAMES: Record<string, string> = { [CUSTOMER]: "CUSTOMER", [PROVIDER]: "PROVIDER", [ADMIN]: "ADMIN", [BUYER2]: "BUYER2", [SHOP1]: "SHOP1", [SHOP2]: "SHOP2" };
 
 // ---- fake Meta Graph API: records every message the bot sends
+// ---- fake Anthropic API (Claude Haiku): scripted answers for the AI checks
+let aiCalls = 0;
+let aiLastModel = "";
+function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
+  aiCalls += 1;
+  const p = JSON.parse(raw) as { model: string; messages: { content: string }[] };
+  aiLastModel = p.model;
+  const t = String(p.messages[0]?.content ?? "").toLowerCase();
+  const answer = (intent: string, category: string | null, item: string | null) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category, item } }] }));
+  };
+  if (t.includes("slow")) return void setTimeout(() => answer("find", "appliances", "fridge"), 5000);
+  if (t.includes("firiji")) return answer("find", "appliances", "second-hand fridge");
+  if (t.includes("ndinogadzira")) return answer("offer", "mechanic", "car repairs");
+  if (t.includes("makadii")) return answer("greeting", null, null);
+  if (t.includes("zvinhu")) return answer("vague", null, null);
+  if (t.includes("broken ai")) return answer("find", "not-a-category", "x".repeat(200));
+  return answer("unclear", null, null);
+}
+
 const graph = createServer((req, res) => {
+  if (req.method === "POST" && req.url?.startsWith("/v1/messages")) {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => fakeAi(raw, res));
+    return;
+  }
   // Photos people send: media lookup, then the download itself.
   if (req.method === "GET" && req.url?.startsWith("/dl/sheet")) {
     res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -214,6 +241,9 @@ async function main(): Promise<void> {
       WA_VERIFY_TOKEN: "sim",
       WA_APP_SECRET: "",
       GRAPH_BASE_URL: `http://localhost:${GRAPH_PORT}`,
+      ANTHROPIC_API_KEY: "sim",
+      ANTHROPIC_BASE_URL: `http://localhost:${GRAPH_PORT}`,
+      AI_MODEL: "",
       ADMIN_PHONE: ADMIN,
       PUBLIC_URL: "https://scoutly-demo.example",
       SIMULATED_PAY_SECONDS: "1",
@@ -924,6 +954,50 @@ async function main(): Promise<void> {
       check(has(n, NEW2, /Electrical & solar/) && !has(n, NEW2, /Which category/), "a post with an added word goes straight to its category");
       n = await send(ADMIN, { text: "UNWORD plumbing geyser" });
       check(has(n, ADMIN, /➖ "geyser" removed/), "UNWORD removes an added word");
+
+      // ---- before posting: rules first (free), then Claude Haiku for what the words can't place
+      n = await send(NEW2, { text: "How does this new innovation work?" });
+      check(has(n, NEW2, /How Scoutly works|how it works/i) && has(n, NEW2, /What would you like to do\?/) && !has(n, NEW2, /✅ Posted/), "a question about Scoutly gets an answer, not a post");
+      n = await send(NEW2, { text: "Photo" });
+      check(has(n, NEW2, /Tell me what you're looking for in a few words/) && !has(n, NEW2, /Posted|Which category/), "'Photo' isn't posted; they're shown what to type");
+      n = await send(NEW2, { text: "I do construction work and also specialize in Carpentry works" });
+      check(has(n, NEW2, /Do you want to \*offer\* this/), "'I do carpentry' asks: do you want to offer this?");
+      n = await send(NEW2, { reply: "offer:yes" });
+      check(has(n, NEW2, /profile|What would you like to list/i), "'Yes, I offer it' goes to listing (profile first if needed)");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "Looking for groceries" });
+      check(has(n, NEW2, /Which ones exactly\?/), "'Looking for groceries' asks which items");
+      n = await send(NEW2, { text: "cooking oil 2L and rice" });
+      check(!has(n, NEW2, /Which ones exactly/), "after naming the items, the search goes ahead");
+      await send(NEW2, { text: "MENU" });
+      const before = aiCalls;
+      n = await send(NEW2, { text: "ndiri kutsvaga firiji yakashandiswa" });
+      check(aiCalls === before + 1 && aiLastModel === "claude-haiku-5-5", "words the lists don't know go to Claude Haiku (claude-haiku-5-5)");
+      check(has(n, NEW2, /Fridges & appliances/) && !has(n, NEW2, /Which category/), "Haiku's category is used: no category question");
+      check(has(n, ADMIN, /"ndiri kutsvaga firiji yakashandiswa \(second-hand fridge\)"/), "the plain-English item is added to their words, so sellers' words match");
+      check(has(n, ADMIN, /looking%20for%20second-hand%20fridge\./), "the forward link to sellers uses the plain-English item");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "ndinogadzira mota dzese" });
+      check(has(n, NEW2, /Do you want to \*offer\* this/), "Haiku spots an offer in Shona and asks");
+      n = await send(NEW2, { reply: "offer:no" });
+      check(!has(n, NEW2, /Do you want to \*offer\*/), "'No, I'm looking' searches without asking again");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "makadii zvenyu" });
+      check(has(n, NEW2, /Tell me what you're looking for/), "a greeting Haiku recognises isn't posted");
+      n = await send(NEW2, { text: "ndiri kutsvaga zvinhu" });
+      check(has(n, NEW2, /Which ones exactly/), "a vague request (Haiku) asks which items");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "broken ai answer qwerty" });
+      check(has(n, NEW2, /Which category/), "a bad AI answer (unknown category) is ignored: the old category question");
+      await send(NEW2, { text: "MENU" });
+      const t0 = Date.now();
+      await send(NEW2, { text: "slow zxcvb request" });
+      await sleep(4000);
+      n = flush();
+      check(has(n, NEW2, /Which category/) && Date.now() - t0 < 5500, "a slow AI (over 3.5 s) is skipped: Scoutly carries on the old way");
+      await send(NEW2, { text: "MENU" });
+      n = await send(ADMIN, { text: "STATS" });
+      check(has(n, ADMIN, /🤖 AI reads today: \d+ \/ 500 \(⚠️ 1 failed\)/), "STATS shows AI reads today, the daily cap and failures (the slow one)");
     }
     const failed = process.exitCode === 1;
     console.log(failed ? "\n✘ Some checks failed" : "\n✔ All checks passed");

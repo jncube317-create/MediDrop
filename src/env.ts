@@ -55,6 +55,11 @@ export const env = {
   SUPABASE_URL: optional("SUPABASE_URL").replace(/\/+$/, ""),
   SUPABASE_SERVICE_ROLE_KEY: optional("SUPABASE_SERVICE_ROLE_KEY"),
   SUPABASE_BUCKET: optional("SUPABASE_BUCKET") || "scoutly-media",
+  // Claude Haiku reads messages the word lists can't place. No key = AI off (Scoutly works as before).
+  ANTHROPIC_API_KEY: optional("ANTHROPIC_API_KEY"),
+  ANTHROPIC_BASE_URL: (optional("ANTHROPIC_BASE_URL") || "https://api.anthropic.com").replace(/\/+$/, ""), // only changed for testing
+  AI_MODEL: optional("AI_MODEL") || "claude-haiku-5-5",
+  AI_DAILY_MAX: Number(optional("AI_DAILY_MAX") || "500"), // a safety cap on AI reads per day
   // Demo only: seconds before a simulated payment confirms.
   SIMULATED_PAY_SECONDS: Number(optional("SIMULATED_PAY_SECONDS") || "6"),
 };

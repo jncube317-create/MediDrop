@@ -54,6 +54,7 @@ import { formatLocalNumber, networkMatches, normalizeZwMobile, toLocalNumber } f
 import { track } from "./analytics";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
+import { readMessage, aiUsage, type AiCategory } from "./ai";
 import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord } from "./parse";
 import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
@@ -70,6 +71,7 @@ export type Incoming =
 type Mode = "find" | "sell" | "ad";
 
 type Step =
+  | "OFFER_CHECK"
   | "ASK_CONSENT" | "ASK_NAME" | "ASK_CITY" | "ASK_ROLE"
   | "PROF_NAME" | "PROF_ABOUT" | "PROF_PHOTO" | "PROF_CONFIRM"
   | "MENU"
@@ -816,6 +818,17 @@ async function conversation(m: Incoming): Promise<void> {
     if (m) return editSearch(u, m[2]!, m[1]!);
   }
   if (id === "prof:redo") return startProfile(u, "Okay, let's update your profile.");
+  if (id === "offer:yes" || id === "offer:no") {
+    const said = u.draft.text ?? "";
+    track(id === "offer:yes" ? "offer_yes" : "offer_no", u.phone, {});
+    if (id === "offer:yes") {
+      u.draft = {};
+      return startSell(u);
+    }
+    if (!said) return showMenu(u, "Type what you're looking for.");
+    u.draft = {};
+    return quickFind(u, said, { skipChecks: true });
+  }
   if (id === "adnew") return askKind(u, "ad");
   if (id.startsWith("menu:")) {
     u.draft = {};
@@ -961,6 +974,15 @@ async function conversation(m: Incoming): Promise<void> {
     }
 
     // ---- find
+    case "OFFER_CHECK": {
+      // Typed instead of tapping: treat it as a fresh message.
+      if (text.length >= 3) {
+        if (await refusedAsBanned(u, text)) return;
+        u.draft = {};
+        return quickFind(u, text);
+      }
+      return didntGetThat(u);
+    }
     case "FIND_TEXT": {
       if (text.length < 3) return void (await wa.sendText(to, "Please describe it in a few words."));
       if (await refusedAsBanned(u, text)) return;
@@ -1348,7 +1370,7 @@ async function saveProfile(u: User): Promise<void> {
   if (next === "find") {
     if (keepText) {
       await wa.sendText(u.phone, "✅ Your profile is ready. Here's what we found:");
-      return quickFind(u, keepText);
+      return quickFind(u, keepText, { skipChecks: true });
     }
     await wa.sendText(u.phone, "✅ Your profile is ready.");
     u.draft = { mode: "find" };
@@ -2226,10 +2248,98 @@ async function askFindText(u: User): Promise<void> {
  * One message in, results out: reads the item, budget, timing and town from the text and posts
  * straight away. Only asks for the category if it really can't tell.
  */
-async function quickFind(u: User, raw: string): Promise<void> {
+// ---------------------------------------------------------------- before posting: offers, questions, junk, vague, AI
+
+/** "I do carpentry", "We sell tyres", "Selling my couch": they're offering, not looking. */
+const OFFER_LIKE = /^(?:hi|hello|hey|good (?:morning|afternoon|evening))?[\s,.!]*(?:(?:i|we)\s+(?:do|offer|provide|fix|repair|install|build|sell|make|bake|cook|deliver|supply|rent out|hire out|speciali[sz]e)\b|(?:i am|i'm|im)\s+(?:a|an)\s+(?:carpenter|plumber|electrician|mechanic|builder|painter|hairdresser|barber|driver|tutor|photographer|welder|tailor|seller|supplier|dealer|caterer|cleaner|gardener|technician|contractor)\b|selling\b|for sale\b|i have (?:a |an )?\S+(?: \S+)? for sale)/i;
+/** Questions about Scoutly itself (not "how much is a fridge?"). */
+const ABOUT_SCOUTLY = /\b(?:how (?:does|do|can) (?:this|it|scoutly|you)(?: \w+)? work|how (?:does|do) (?:it|this) work|what is (?:this|scoutly)|how (?:do|can) i (?:use|sell|list|post|start|join|pay|buy credits|advertise)|who are you|what do you do|is (?:this|scoutly|it) (?:free|legit|real|safe)|new innovation)\b/i;
+/** Not a request: one-word replies people send when they're unsure. */
+const NOT_A_REQUEST = /^(?:photo|picture|pic|image|main menu|menu|stats?|statd|test|testing|ok|okay|yes|no|thanks|thank you|hi|hello|hey|start|help|\?+)[\s.!]*$/i;
+/** "Groceries" alone is too broad to match anything. */
+const TOO_VAGUE = /^(?:groceries|grocery|grocerys|food|shopping|stuff|things|items?|something|anything|products?|goods)$/i;
+
+async function askOffer(u: User, text: string): Promise<void> {
+  u.step = "OFFER_CHECK";
+  u.draft = { mode: "find", text };
+  track("offer_check", u.phone, {});
+  await prompt(u, () =>
+    wa.sendButtons(
+      u.phone,
+      `Do you want to *offer* this on ${env.APP_NAME}? 💼\n\n"${fit(text, 120)}"\n\nIf yes, we'll set up your listing, and people looking for it are sent to you.`,
+      [
+        { id: "offer:yes", title: "💼 Yes, I offer it" },
+        { id: "offer:no", title: "🔍 No, I'm looking" },
+      ],
+    ),
+  );
+}
+
+async function explainScoutly(u: User): Promise<void> {
+  track("question_answered", u.phone, {});
+  u.step = "MENU";
+  u.draft = {};
+  await showHelp(u);
+  await wa.sendButtons(u.phone, "What would you like to do?", [
+    { id: "menu:find", title: "🔍 Find something" },
+    { id: "menu:sell", title: "💼 Sell or offer" },
+  ]);
+}
+
+async function notARequest(u: User): Promise<void> {
+  track("not_a_request", u.phone, {});
+  u.step = "MENU";
+  u.draft = {};
+  await wa.sendButtons(
+    u.phone,
+    `👋 Tell me what you're looking for in a few words, e.g. _2-plate stove under $50_ or _plumber in Nkulumane_, and I'll find who has it.\n\nSelling something or offering a service? Tap *Sell or offer*.`,
+    [
+      { id: "menu:find", title: "🔍 Find something" },
+      { id: "menu:sell", title: "💼 Sell or offer" },
+      { id: "menu:help", title: "❓ How it works" },
+    ],
+  );
+}
+
+async function askWhichItems(u: User, category: string | undefined): Promise<void> {
+  track("asked_which_items", u.phone, { category: category ?? "unknown" });
+  u.step = "FIND_TEXT";
+  u.draft = { mode: "find", ...(category ? { category, kind: getCategory(category)?.kind } : {}) };
+  const eg = getCategory(category ?? "")?.example;
+  await wa.sendText(u.phone, `Which ones exactly? Name the items, so we can find who has them.${eg ? `\ne.g. _${eg}_` : "\ne.g. _cooking oil 2L, rice 10kg_"}`);
+}
+
+const aiCategories = (): AiCategory[] => CATEGORIES.map((c) => ({ key: c.key, name: c.name, kind: c.kind, example: c.example }));
+
+async function quickFind(u: User, raw: string, opts: { skipChecks?: boolean } = {}): Promise<void> {
   const text = clean(raw, 300);
+  const pickedFirst = Boolean(u.draft.category); // picked from the category list before typing
+  if (!opts.skipChecks && !pickedFirst && !medicineWord(text)) {
+    if (NOT_A_REQUEST.test(text)) return notARequest(u);
+    if (ABOUT_SCOUTLY.test(text)) return explainScoutly(u);
+    if (OFFER_LIKE.test(text)) return askOffer(u, text);
+    if (TOO_VAGUE.test(subjectOf(text).trim())) return askWhichItems(u, guessCategory(text));
+  }
+  let aiText = text;
+  if (!opts.skipChecks && !pickedFirst && !understand(text, CITIES).category && !medicineWord(text)) {
+    const read = await readMessage(text, aiCategories());
+    track("ai_read", u.phone, { intent: read?.intent ?? "none", category: read?.category ?? "none" });
+    if (read?.intent === "question") return explainScoutly(u);
+    if (read?.intent === "greeting") return notARequest(u);
+    if (read?.intent === "offer") return askOffer(u, text);
+    if (read?.intent === "vague") return askWhichItems(u, read.category ?? undefined);
+    if (read?.intent === "find" && read.category) {
+      u.draft.category = read.category;
+      // Keep their words, add the plain-English item so sellers' words match ("firiji" → "fridge").
+      if (read.item && !text.toLowerCase().includes(read.item.toLowerCase())) aiText = clean(`${text} (${read.item})`, 300);
+    }
+  }
+  return findNow(u, aiText);
+}
+
+async function findNow(u: User, text: string): Promise<void> {
   const got = understand(text, CITIES);
-  const keepCategory = u.draft.category; // picked from the category list before typing
+  const keepCategory = u.draft.category; // picked from the category list, or read by AI
   u.draft = {
     mode: "find",
     text,
@@ -2558,7 +2668,7 @@ async function alertNoMatch(u: User, need: Need): Promise<void> {
   if (!env.ADMIN_PHONE || isAdmin(u.phone) || need.noMatchAlerted) return;
   need.noMatchAlerted = true;
   track("admin_no_match_alert", u.phone, { category: need.category, need: need.id });
-  const what = fit(subjectOf(need.text), 50);
+  const what = fit(need.text.match(/\(([^()]{2,60})\)$/)?.[1] ?? subjectOf(need.text), 50); // the AI's plain-English item, if any
   const first = (u.profile?.name ?? u.name ?? "there").split(" ")[0];
   const town = need.anywhere ? "Zimbabwe" : cityName(need.city);
   const service = getCategory(need.category)?.kind === "service";
@@ -4022,7 +4132,7 @@ async function sendStats(to: string): Promise<void> {
   const topText = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${catName(k)} (${v})`).join(", ");
   await wa.sendText(
     to,
-    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · WORD electrical geyser · WORDS · MOVE O-531 appliances · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
+    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🤖 AI reads today: ${aiUsage().on ? `${aiUsage().today} / ${aiUsage().cap}${aiUsage().failed ? ` (⚠️ ${aiUsage().failed} failed)` : ""}` : "off (no key)"}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · WORD electrical geyser · WORDS · MOVE O-531 appliances · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
   );
 }
 

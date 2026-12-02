@@ -431,3 +431,14 @@ test("admin-added words: count like built-in ones; a word two service categories
     setExtraWords({});
   }
 });
+
+test("AI answers are only trusted when they fit (known intent, real category, short item)", async () => {
+  const { cleanRead } = await import("../src/aisort");
+  const keys = ["appliances", "mechanic"];
+  assert.deepEqual(cleanRead({ intent: "find", category: "appliances", item: "second-hand fridge" }, keys), { intent: "find", category: "appliances", item: "second-hand fridge" });
+  assert.equal(cleanRead({ intent: "buy-now", category: "appliances", item: "x" }, keys), null, "unknown intent");
+  assert.equal(cleanRead({ intent: "find", category: "rockets", item: "x" }, keys)?.category, null, "unknown category dropped");
+  assert.equal(cleanRead({ intent: "find", category: "appliances", item: "y".repeat(80) }, keys)?.item, null, "long item dropped");
+  assert.equal(cleanRead({ intent: "find", category: null, item: "<b>fridge</b>!!" }, keys)?.item, "b fridge /b", "odd characters stripped");
+  assert.equal(cleanRead({ intent: "find", category: null, item: "call 077 123 4567" }, keys)?.item, null, "a phone number is never passed on");
+});
