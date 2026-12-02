@@ -54,7 +54,7 @@ import { formatLocalNumber, networkMatches, normalizeZwMobile, toLocalNumber } f
 import { track } from "./analytics";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
-import { understand, subjectOf, guessCategory } from "./parse";
+import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord } from "./parse";
 import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
 import { readPriceSheet } from "./sheet";
@@ -170,6 +170,7 @@ interface Need {
   status: "OPEN" | "CLOSED" | "EXPIRED";
   connections: number;
   understood?: boolean; // false = the bot had to ask for the category (words to add to the list)
+  also?: string[]; // other categories (same kind) whose providers also get it: a word both use, e.g. "geyser"
   priceAlerted?: string[]; // products this search was already alerted about
   shopAsks?: ShopAsk[]; // "Ask all shops": which shops got this request and what they replied
 }
@@ -311,7 +312,7 @@ let msgMonth = "";
 let msgCount = 0;
 let tplCount = 0;
 let msgWarned = 0; // last warning level sent to the admin this month (800, 1000)
-const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned, tplMode });
+const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned, tplMode, words: extraWords() });
 const maxNum = (ids: Iterable<string>) => Math.max(0, ...[...ids].map((id) => Number(id.replace(/\D/g, "")) || 0));
 
 /** Loads saved data (if Supabase is set), then adds the demo samples. Call once before serving. */
@@ -342,6 +343,7 @@ export async function initState(): Promise<void> {
     tplCount = saved.tplCount ?? 0;
     msgWarned = saved.msgWarned ?? 0;
     tplMode = saved.tplMode ?? "off";
+    setExtraWords(saved.words);
     tidyShopData();
     recategoriseListings();
     withdrawUnrelatedLeads();
@@ -571,7 +573,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on]-\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on]-\d|templates\b|words?\b|unword\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -2407,6 +2409,7 @@ async function createNeed(u: User): Promise<void> {
     when: d.when ?? "flexible",
     whenText: d.whenText ?? null,
     understood: d.understood ?? true,
+    also: alsoCategories(d.text, cat.key),
     alert: false,
     createdAt: Date.now(),
     status: "OPEN",
@@ -3721,6 +3724,13 @@ function toIntl(input: string): string | null {
   return null;
 }
 
+/** A category from what the admin typed: its key ("electrical"), or the start of / a word in its name ("solar"). */
+function findCategory(typed: string): (typeof CATEGORIES)[number] | undefined {
+  const want = typed.trim().toLowerCase();
+  if (!want) return undefined;
+  return CATEGORIES.find((c) => c.key === want) ?? CATEGORIES.find((c) => c.name.toLowerCase().startsWith(want)) ?? CATEGORIES.find((c) => c.name.toLowerCase().includes(want));
+}
+
 async function adminCommand(to: string, text: string): Promise<void> {
   const [cmd = "", arg1 = "", arg2 = ""] = text.trim().split(/\s+/);
   switch (cmd.toLowerCase()) {
@@ -3798,12 +3808,56 @@ async function adminCommand(to: string, text: string): Promise<void> {
       track(banning ? "user_banned" : "user_unbanned", phone, {});
       return void (await wa.sendText(to, banning ? `🚫 ${nameOf(phone)} (${prettyPhone(phone)}) is banned. ${n} listing${n === 1 ? "" : "s"} hidden. UNBAN ${arg1} to undo.` : `✅ ${nameOf(phone)} is unbanned. ${n} listing${n === 1 ? "" : "s"} back on.`));
     }
+    case "word":
+    case "unword": {
+      // WORD electrical geyser, zesa, lights not working · UNWORD electrical geyser
+      const cat = findCategory(arg1);
+      const list = text.trim().replace(/^\S+\s+\S+\s*/, "").split(",").map(cleanWord).filter(Boolean);
+      if (!cat || !list.length)
+        return void (await wa.sendText(to, `Use: WORD electrical geyser, zesa, lights not working\n(commas between words; a phrase stays together)\nUNWORD electrical geyser to remove one.\n\nCategories: ${CATEGORIES.filter((c) => c.key !== "other").map((c) => c.key).join(", ")}`));
+      const now = extraWords();
+      const mine = new Set(now[cat.key] ?? []);
+      const lines: string[] = [];
+      for (const w of list) {
+        if (cmd.toLowerCase() === "unword") {
+          if (mine.delete(w)) lines.push(`➖ "${w}" removed`);
+          else lines.push(`"${w}" wasn't an added word${wordsFor(cat.key).builtIn.map(cleanWord).includes(w) ? " (it's built in, ask Claude to change it)" : ""}`);
+          continue;
+        }
+        if (w.length < 3 || w.length > 40 || /\d{4,}/.test(w)) { lines.push(`"${w}" skipped (3–40 letters)`); continue; }
+        if (bannedWord(w)) { lines.push(`"${w}" skipped (blocked word)`); continue; }
+        if (mine.has(w) || wordsFor(cat.key).builtIn.map(cleanWord).includes(w)) { lines.push(`"${w}" is already there`); continue; }
+        const others = categoriesWithWord(w).filter((k) => k !== cat.key);
+        mine.add(w);
+        const sameKind = others.filter((k) => getCategory(k)?.kind === cat.kind);
+        const otherKind = others.filter((k) => getCategory(k)?.kind !== cat.kind);
+        const notes = [
+          sameKind.length ? `also in ${sameKind.map(catName).join(", ")}, so posts with it go to all of them` : "",
+          otherKind.length ? `also in ${otherKind.map(catName).join(", ")} (${cat.kind === "service" ? "items" : "services"}), so the person is asked which they mean` : "",
+        ].filter(Boolean);
+        lines.push(`➕ "${w}"${notes.length ? `: ${notes.join("; ")}` : ""}`);
+      }
+      now[cat.key] = [...mine].slice(0, 100);
+      if (!now[cat.key]!.length) delete now[cat.key];
+      setExtraWords(now);
+      track("words_changed", to, { category: cat.key, count: now[cat.key]?.length ?? 0 });
+      return void (await wa.sendText(to, `*${cat.name}*\n${lines.join("\n")}\n\nWORDS ${cat.key} shows the full list.`));
+    }
+    case "words": {
+      const cat = findCategory(arg1);
+      if (!cat) {
+        const added = Object.entries(extraWords()).map(([k, v]) => `*${catName(k)}*: ${v.join(", ")}`);
+        return void (await wa.sendText(to, added.length ? `Words you've added:\n\n${added.join("\n")}\n\nWORDS electrical shows one category in full.` : "You haven't added any words yet. e.g. WORD electrical geyser, zesa"));
+      }
+      const w = wordsFor(cat.key);
+      return void (await wa.sendText(to, fit(`*${cat.name}* words\n\nBuilt in: ${w.builtIn.join(", ") || "none"}\n\nYou added: ${w.added.join(", ") || "none"}`, 4000)));
+    }
     case "move": {
       // MOVE O-531 appliances · MOVE N-1020 mining : put a listing or a post in the right category
       const id = arg1.toUpperCase();
       const thing = listings.get(id) ?? needs.get(id);
       const want = text.trim().replace(/^move\s+\S+\s*/i, "").trim().toLowerCase();
-      const cat = want ? CATEGORIES.find((c) => c.key === want) ?? CATEGORIES.find((c) => c.name.toLowerCase().startsWith(want)) ?? CATEGORIES.find((c) => c.name.toLowerCase().includes(want)) : undefined;
+      const cat = findCategory(want);
       const choices = (k: string) => CATEGORIES.filter((c) => c.kind === k).map((c) => c.key).join(", ");
       if (!thing) return void (await wa.sendText(to, "Use: MOVE O-531 appliances (a listing) or MOVE N-1020 mining (a post)."));
       if (!cat || cat.kind !== thing.kind) return void (await wa.sendText(to, `Which category? For ${id} choose one of: ${choices(thing.kind)}\n\ne.g. MOVE ${id} ${CATEGORIES.find((c) => c.kind === thing.kind)?.key}`));
@@ -3909,7 +3963,7 @@ async function sendStats(to: string): Promise<void> {
   const topText = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${catName(k)} (${v})`).join(", ");
   await wa.sendText(
     to,
-    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · MOVE O-531 appliances · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
+    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · WORD electrical geyser · WORDS · MOVE O-531 appliances · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
   );
 }
 

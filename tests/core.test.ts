@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { understand, guessCategory, findBudget, subjectOf } from "../src/parse";
+import { understand, guessCategory, findBudget, subjectOf, setExtraWords, alsoCategories, topCategories } from "../src/parse";
 import assert from "node:assert/strict";
 import { eligible, keywords, level, profileScore, quoteCents, rankItems, rankProviders, type ListingLike, type NeedLike } from "../src/match";
 import { Ledger } from "../src/credits";
@@ -409,4 +409,25 @@ test("mining & equipment: mining words find it; 'mine' as a word doesn't; mercur
   assert.equal(guessCategory("that phone is mine"), "phones");
   assert.equal(guessCategory("Need a borehole drilled"), "borehole");
   assert.equal(guessCategory("Defy fridge 250l"), "appliances");
+});
+
+test("admin-added words: count like built-in ones; a word two service categories share sends the post to both", () => {
+  try {
+    assert.equal(guessCategory("zesa keeps tripping at home"), undefined);
+    setExtraWords({ electrical: ["zesa"] });
+    assert.equal(guessCategory("zesa keeps tripping at home"), "electrical");
+    setExtraWords({ electrical: ["geyser"], plumbing: ["geyser"] });
+    assert.deepEqual(topCategories("fix my geyser").sort(), ["electrical", "plumbing"]);
+    const main = guessCategory("fix my geyser")!;
+    assert.ok(main === "electrical" || main === "plumbing", "no category question when two services share the word");
+    assert.deepEqual(alsoCategories("fix my geyser", main), [main === "electrical" ? "plumbing" : "electrical"]);
+    const need: NeedLike = { owner: "a", category: "plumbing", also: ["electrical"], kind: "service", city: "byo", anywhere: false, text: "fix my geyser", budgetCents: null };
+    const sparky = { owner: "b", category: "electrical", kind: "service", city: "byo", active: true, sold: false, title: "Sipho · Electrical", text: "Wiring and solar" } as ListingLike;
+    assert.ok(eligible(need, sparky), "the electrician gets the shared-word job");
+    assert.ok(!eligible({ ...need, also: [] }, sparky), "without the shared word, he doesn't");
+    setExtraWords({ electrical: ["solar geyser"], appliances: ["solar geyser"] });
+    assert.equal(guessCategory("solar geyser please"), undefined, "an item and a service tie: still asks");
+  } finally {
+    setExtraWords({});
+  }
 });

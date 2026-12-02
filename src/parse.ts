@@ -101,12 +101,40 @@ const NOT_TYPOS = new Set([
   "deal", "deals", "dear", "bell", "sell", "tell", "well", "pump", "item", "items", "acre", "acres", "song", "cross", "gold", "hand", "band", "roof", "cable", "boost", "pole", "bake", "cake", "mike", "lake", "hike", "pike", "fine", "fire", "wire", "tire", "hire", "mine", "line", "mind", "kind", "find", "door", "bare", "care", "core",
 ]);
 
-/** Category with the most hits. Undefined when nothing matches or two categories tie. */
-export function guessCategory(text: string): string | undefined {
+/**
+ * Words the admin adds from WhatsApp (WORD electrical geyser). Saved by the bot and loaded at start-up.
+ * They count exactly like the built-in words.
+ */
+const EXTRA: Record<string, string[]> = {};
+export function setExtraWords(map: Record<string, string[]> | undefined): void {
+  for (const k of Object.keys(EXTRA)) delete EXTRA[k];
+  for (const [k, v] of Object.entries(map ?? {})) EXTRA[k] = [...v];
+}
+export function extraWords(): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(EXTRA).map(([k, v]) => [k, [...v]]));
+}
+/** All words for a category: built-in first, then the admin's. */
+export function wordsFor(category: string): { builtIn: string[]; added: string[] } {
+  return { builtIn: [...(WORDS[category] ?? [])], added: [...(EXTRA[category] ?? [])] };
+}
+/** Normalised form a word is stored in ("Geyser " → "geyser"). */
+export function cleanWord(w: string): string {
+  return norm(w).trim();
+}
+/** Other categories that already use this word (built-in or added). */
+export function categoriesWithWord(word: string): string[] {
+  const w = cleanWord(word);
+  const keys = new Set([...Object.keys(WORDS), ...Object.keys(EXTRA)]);
+  return [...keys].filter((k) => [...(WORDS[k] ?? []), ...(EXTRA[k] ?? [])].some((x) => cleanWord(x) === w));
+}
+
+function categoryScores(text: string): [string, number][] {
   const t = norm(text);
   const tokens = t.trim().split(" ").filter(Boolean).map(stemWord);
   const scores = new Map<string, number>();
-  for (const [key, words] of Object.entries(WORDS)) {
+  const keys = new Set([...Object.keys(WORDS), ...Object.keys(EXTRA)]);
+  for (const key of keys) {
+    const words = [...(WORDS[key] ?? []), ...(EXTRA[key] ?? [])];
     let s = 0;
     for (const w of words) {
       const word = w.replace(/-/g, " ");
@@ -123,12 +151,37 @@ export function guessCategory(text: string): string | undefined {
   // "fix my fridge", "install solar": a repair word turns an item into a job.
   if (REPAIR.test(text)) {
     for (const key of [...scores.keys()]) if (!SERVICE_KEYS.has(key)) scores.delete(key);
-    if (!scores.size) return "other";
+    if (!scores.size) scores.set("other", 0.5);
   }
-  const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1]);
-  if (!ranked.length) return undefined;
-  if (ranked[1] && ranked[1][1] === ranked[0]![1]) return undefined; // tie: ask
-  return ranked[0]![0];
+  return [...scores.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/**
+ * Every category tied at the top. A word shared by two categories of the same kind ("geyser" for plumbers
+ * and electricians) means the post goes to both (Zolile, 2 Dec); item vs service ties still ask.
+ */
+export function topCategories(text: string): string[] {
+  const ranked = categoryScores(text);
+  if (!ranked.length) return [];
+  return ranked.filter(([, s]) => s === ranked[0]![1]).map(([k]) => k);
+}
+
+/** The other categories (same kind) a post also goes to. */
+export function alsoCategories(text: string, main: string): string[] {
+  const top = topCategories(text);
+  if (!top.includes(main)) return [];
+  const service = SERVICE_KEYS.has(main);
+  return top.filter((k) => k !== main && k !== "other" && SERVICE_KEYS.has(k) === service);
+}
+
+/** Category with the most hits. Undefined when nothing matches, or when an item and a service category tie. */
+export function guessCategory(text: string): string | undefined {
+  const top = topCategories(text);
+  if (!top.length) return undefined;
+  if (top.length === 1) return top[0];
+  const mixed = top.some((k) => SERVICE_KEYS.has(k)) && top.some((k) => !SERVICE_KEYS.has(k));
+  if (mixed || top.includes("other")) return undefined; // ask
+  return top[0];
 }
 
 /** "$100", "budget 100", "under 5000", "max 300", "5k", "100 dollars", "usd 250". Not "250l" or "3 bedroom". */

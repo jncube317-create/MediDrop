@@ -905,6 +905,18 @@ async function main(): Promise<void> {
       check(has(n, ADMIN, /N-1020 moved from \*Mining & equipment\* to \*Fridges & appliances\*/), "admin MOVE puts a post in another category");
       n = await send(ADMIN, { text: "MOVE N-1020 plumbing" });
       check(has(n, ADMIN, /Which category\? For N-1020 choose one of:/), "MOVE refuses a service category for an item post and lists the choices");
+      n = await send(ADMIN, { text: "WORD electrical zesa, geyser, lights not working" });
+      check(has(n, ADMIN, /Electrical & solar\*\n➕ "zesa"\n➕ "geyser"[\s\S]*➕ "lights not working"/), "admin WORD adds words (commas between, phrases kept)");
+      n = await send(ADMIN, { text: "WORD plumbing geyser" });
+      check(has(n, ADMIN, /➕ "geyser": also in Electrical & solar, so posts with it go to all of them; also in Fridges & appliances \(items\), so the person is asked which they mean/), "a shared word is flagged: same-kind categories all get the post; item vs service asks");
+      n = await send(ADMIN, { text: "WORD electrical wiring, ab" });
+      check(has(n, ADMIN, /"wiring" is already there/) && has(n, ADMIN, /"ab" skipped/), "built-in and too-short words are refused kindly");
+      n = await send(ADMIN, { text: "WORDS" });
+      check(has(n, ADMIN, /Words you've added:[\s\S]*Electrical & solar\*: zesa, geyser, lights not working[\s\S]*Plumbing\*: geyser/), "WORDS lists the added words");
+      n = await send(NEW2, { text: "zesa keeps tripping at home" });
+      check(has(n, NEW2, /Electrical & solar/) && !has(n, NEW2, /Which category/), "a post with an added word goes straight to its category");
+      n = await send(ADMIN, { text: "UNWORD plumbing geyser" });
+      check(has(n, ADMIN, /➖ "geyser" removed/), "UNWORD removes an added word");
     }
     const failed = process.exitCode === 1;
     console.log(failed ? "\n✘ Some checks failed" : "\n✔ All checks passed");

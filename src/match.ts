@@ -8,6 +8,7 @@ export interface NeedLike {
   text: string;
   budgetCents: number | null;
   kind?: string; // "item" or "service" (lets a wrongly-categorised post still match)
+  also?: string[]; // other categories it goes to, when its words belong to more than one ("geyser")
 }
 
 export interface ListingLike {
@@ -69,7 +70,7 @@ export function eligible(need: NeedLike, l: ListingLike): boolean {
   if (!l.active || l.sold) return false;
   if (l.owner === need.owner) return false;
   if (!(need.anywhere || l.nationwide || l.city === need.city)) return false;
-  if (l.category === need.category && !CATCH_ALL.has(l.category)) return true;
+  if ((l.category === need.category || need.also?.includes(l.category)) && !CATCH_ALL.has(l.category)) return true;
   const sameKind = need.kind !== undefined && need.kind === l.kind;
   if (!sameKind) return false;
   // Same catch-all category: one real shared word. Another category: items need one shared word (a fridge
