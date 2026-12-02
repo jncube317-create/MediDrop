@@ -121,6 +121,9 @@ export const BANNED = [
   "firearm", "pistol", "ammunition", "rifle for sale", "gun for sale",
   "stolen", "fake id", "fake passport", "fake documents", "counterfeit",
   "ivory", "rhino horn", "pangolin", "explosives",
+  // Zolile, 2 Dec: mining chemicals and explosives (mercury request N-1019)
+  "mercury", "quicksilver", "cyanide", "sodium cyanide", "explosive", "dynamite", "detonator", "detonators",
+  "blasting caps", "blasting explosives", "gelignite", "powergel", "power gel", "anfo",
 ];
 
 /** Medicines: anyone may search for them, but only licensed pharmacies may list or sell them. */

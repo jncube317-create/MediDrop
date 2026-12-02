@@ -571,7 +571,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on]-\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -3798,6 +3798,21 @@ async function adminCommand(to: string, text: string): Promise<void> {
       track(banning ? "user_banned" : "user_unbanned", phone, {});
       return void (await wa.sendText(to, banning ? `🚫 ${nameOf(phone)} (${prettyPhone(phone)}) is banned. ${n} listing${n === 1 ? "" : "s"} hidden. UNBAN ${arg1} to undo.` : `✅ ${nameOf(phone)} is unbanned. ${n} listing${n === 1 ? "" : "s"} back on.`));
     }
+    case "move": {
+      // MOVE O-531 appliances · MOVE N-1020 mining : put a listing or a post in the right category
+      const id = arg1.toUpperCase();
+      const thing = listings.get(id) ?? needs.get(id);
+      const want = text.trim().replace(/^move\s+\S+\s*/i, "").trim().toLowerCase();
+      const cat = want ? CATEGORIES.find((c) => c.key === want) ?? CATEGORIES.find((c) => c.name.toLowerCase().startsWith(want)) ?? CATEGORIES.find((c) => c.name.toLowerCase().includes(want)) : undefined;
+      const choices = (k: string) => CATEGORIES.filter((c) => c.kind === k).map((c) => c.key).join(", ");
+      if (!thing) return void (await wa.sendText(to, "Use: MOVE O-531 appliances (a listing) or MOVE N-1020 mining (a post)."));
+      if (!cat || cat.kind !== thing.kind) return void (await wa.sendText(to, `Which category? For ${id} choose one of: ${choices(thing.kind)}\n\ne.g. MOVE ${id} ${CATEGORIES.find((c) => c.kind === thing.kind)?.key}`));
+      if (cat.pharmacyOnly && "owner" in thing && listings.has(id) && !users.get(thing.owner)?.pharmacy) return void (await wa.sendText(to, "Only licensed pharmacies can be in Pharmacy & medicines."));
+      const from = thing.category;
+      thing.category = cat.key;
+      track("category_moved", to, { id, from, to: cat.key });
+      return void (await wa.sendText(to, `✅ ${id} moved from *${catName(from)}* to *${cat.name}*.`));
+    }
     case "templates": {
       const mode = arg1.toLowerCase();
       if (mode !== "on" && mode !== "off" && mode !== "important")
@@ -3894,7 +3909,7 @@ async function sendStats(to: string): Promise<void> {
   const topText = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${catName(k)} (${v})`).join(", ");
   await wa.sendText(
     to,
-    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
+    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · MOVE O-531 appliances · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
   );
 }
 

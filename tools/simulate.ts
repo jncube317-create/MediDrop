@@ -899,6 +899,12 @@ async function main(): Promise<void> {
       n = await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "Looking for a stamp mill" });
       check(has(n, NEW2, /Mining & equipment|stamp mill/i) && !has(n, NEW2, /Which category/), "a mining search lands in Mining & equipment with no category question");
+      n = await send(NEW2, { text: "Looking for silver mercury for gold mining" });
+      check(has(n, NEW2, /can't accept that/) && has(n, ADMIN, /Blocked\* \(word: "mercury"\)/), "mercury is refused and the admin is alerted");
+      n = await send(ADMIN, { text: "MOVE N-1020 appliances" });
+      check(has(n, ADMIN, /N-1020 moved from \*Mining & equipment\* to \*Fridges & appliances\*/), "admin MOVE puts a post in another category");
+      n = await send(ADMIN, { text: "MOVE N-1020 plumbing" });
+      check(has(n, ADMIN, /Which category\? For N-1020 choose one of:/), "MOVE refuses a service category for an item post and lists the choices");
     }
     const failed = process.exitCode === 1;
     console.log(failed ? "\n✘ Some checks failed" : "\n✔ All checks passed");
