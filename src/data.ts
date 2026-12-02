@@ -54,7 +54,13 @@ export const CITIES: City[] = [
   { key: "masvingo", name: "Masvingo" },
   { key: "kwekwe", name: "Kwekwe" },
   { key: "vicfalls", name: "Victoria Falls" },
+  { key: "gwanda", name: "Gwanda" },
+  { key: "plumtree", name: "Plumtree" },
   { key: "chinhoyi", name: "Chinhoyi" },
+  { key: "beitbridge", name: "Beitbridge" },
+  { key: "hwange", name: "Hwange" },
+  { key: "lupane", name: "Lupane" },
+  { key: "esigodini", name: "Esigodini" },
   { key: "other", name: "Another town" },
 ];
 

@@ -37,6 +37,12 @@ test("unrelated jobs never reach a provider (real case: a borehole driller got a
   assert.ok(!eligible(garden, venue), "a garden-boy job doesn't reach an event venue over one shared word");
 });
 
+test("towns near Bulawayo are understood in a search", () => {
+  assert.equal(understand("borehole in Gwanda", CITIES).city, "gwanda");
+  assert.equal(understand("need a plumber in Esigodini", CITIES).city, "esigodini");
+  assert.equal(understand("fridge Beitbridge", CITIES).city, "beitbridge");
+});
+
 test("borehole searches in English, Shona and Ndebele land in Borehole & water", () => {
   for (const t of ["I need a borehole drilled", "borhole flushing", "bore hole siting in Cowdray Park", "solar pump for my borehole",
     "Ndoda kuchera chibhorani", "ndoda tsime", "ngifuna ukugebha umthombo", "ngicela ibhorehole"])
@@ -202,7 +208,7 @@ test("phone numbers are shown nicely", () => {
 test("categories, towns and bundles fit WhatsApp limits", () => {
   // Longer lists are shown in pages of 9 plus a "More" row; keep it to 2 pages.
   for (const kind of ["item", "service"] as const) assert.ok(categoriesOf(kind).length <= 18, kind);
-  assert.ok(CITIES.length <= LIMITS.listRowsMax);
+  assert.ok(CITIES.length <= 18, "towns fit 2 pages of 9");
   for (const c of CATEGORIES) {
     assert.ok(c.name.length <= LIMITS.listRowTitle, c.name);
     assert.ok(Number.isInteger(c.swapCost) && c.swapCost >= 1);

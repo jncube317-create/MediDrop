@@ -628,7 +628,8 @@ async function conversation(m: Incoming): Promise<void> {
     return askCity(u);
   }
   if (u.step === "ASK_CITY") {
-    const city = id.startsWith("city:") ? getCity(id.slice(5)) : undefined;
+    if (id.startsWith("citypage:")) return askCity(u, Number(id.slice(9)) || 0);
+    const city = id.startsWith("city:") ? getCity(id.slice(5)) : text ? typedCity(text) : undefined;
     if (!city) return didntGetThat(u);
     const first = u.city === null;
     u.city = city.key;
@@ -1146,11 +1147,23 @@ async function showTerms(to: string): Promise<void> {
   );
 }
 
-async function askCity(u: User): Promise<void> {
+/** Town list in pages of 9 plus "More towns" (a WhatsApp list holds 10 rows). Typing the town's name also works. */
+async function askCity(u: User, page = 0): Promise<void> {
   u.step = "ASK_CITY";
+  const all = CITIES.map((c) => ({ id: `city:${c.key}`, title: c.name }));
+  const pages = all.length <= 10 ? 1 : Math.ceil(all.length / 9);
+  const pg = Math.min(Math.max(0, page), pages - 1);
+  const rows: { id: string; title: string; description?: string }[] = pages === 1 ? all : all.slice(pg * 9, pg * 9 + 9);
+  if (pages > 1) rows.push({ id: `citypage:${(pg + 1) % pages}`, title: pg + 1 < pages ? "➕ More towns" : "↩️ Back to start", description: `Page ${pg + 1} of ${pages}` });
   await prompt(u, () =>
-    wa.sendList(u.phone, "Which town are you in? We show you people nearby first.", "Pick town", CITIES.map((c) => ({ id: `city:${c.key}`, title: c.name })), "Towns"),
+    wa.sendList(u.phone, "Which town are you in? We show you people nearby first. You can also type it.", "Pick town", rows, "Towns"),
   );
+}
+
+/** "gwanda", "I'm in Plumtree": a typed town name, so nobody has to page through the list. */
+function typedCity(text: string): (typeof CITIES)[number] | undefined {
+  const t = text.toLowerCase();
+  return CITIES.find((c) => c.key !== "other" && new RegExp(`\\b${c.name.toLowerCase()}\\b`).test(t));
 }
 
 // ---------------------------------------------------------------- buyer or seller + seller profile

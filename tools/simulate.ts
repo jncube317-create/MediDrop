@@ -155,7 +155,7 @@ async function onboard(phone: string, name: string, role: "buy" | "sell" = "buy"
   check(has(r, phone, /consent:yes/) && has(r, phone, /no illegal goods/) && has(r, phone, /aren't responsible/), `${name}: consent shows the rules and no-liability clause`);
   await send(phone, { reply: "consent:yes" });
   r = await send(phone, { text: name });
-  check(has(r, phone, /city:byo/), `${name}: asks for their town`);
+  check(has(r, phone, /city:byo/) && has(r, phone, /city:gwanda "Gwanda"/) && has(r, phone, /citypage:1 "➕ More towns"/), `${name}: asks for their town (page 1 + More towns)`);
   r = await send(phone, { reply: "city:byo" });
   check(has(r, phone, /You have 3 free credits/), `${name}: 3 free credits on sign-up`);
   check(has(r, phone, /role:buy/) && has(r, phone, /role:sell/) && has(r, phone, /role:shop "🏪 I own a shop"/), `${name}: asked: buying, selling or own a shop`);
@@ -242,6 +242,18 @@ async function main(): Promise<void> {
     check((await fetch(`http://localhost:${BOT_PORT}/img/..%2Fsrc%2Fbot.ts`)).status === 404, "only demo photos can be fetched");
 
     // ---- a buyer looking for a car gets swipeable cards: new and pre-loved, cheapest first, plus a sponsored card
+    {
+      // Towns near Bulawayo: the list pages (9 + More towns) and a typed town name works.
+      const GWANDA = "263785555511";
+      NAMES[GWANDA] = "GWANDA";
+      await send(GWANDA, { text: "hi" });
+      await send(GWANDA, { reply: "consent:yes" });
+      await send(GWANDA, { text: "Nomsa" });
+      let g = await send(GWANDA, { reply: "citypage:1" });
+      check(has(g, GWANDA, /city:esigodini "Esigodini"/) && has(g, GWANDA, /city:beitbridge/) && has(g, GWANDA, /citypage:0 "↩️ Back to start"/), "More towns shows Beitbridge, Hwange, Lupane, Esigodini…");
+      g = await send(GWANDA, { text: "I stay in Gwanda" });
+      check(has(g, GWANDA, /You have 3 free credits/), "typing the town name works instead of picking from the list");
+    }
     await onboard(CUSTOMER, "Sizwe");
     let r = await post(CUSTOMER, { text: "Looking for a car under $9,000", kind: "item", cat: "cars", budget: "$9,000", when: "week" });
     const carousel = r.find((m) => m.to === CUSTOMER && m.type === "carousel");
