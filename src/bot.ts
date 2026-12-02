@@ -145,6 +145,7 @@ interface User {
   pendingConnId: string | null; // buyer swap waiting for a top-up
   pendingCard: { listingId: string; needId: string | null } | null; // buyer interest waiting for a top-up
   pendingShop?: { shop: string; needId: string | null } | null; // shop number waiting for a top-up
+  firstAsk?: string | null; // a new person's first message ("looking for an iPhone 13"), acted on right after sign-up
   offerNeedId?: string | null; // shop typing its reply to this buyer request
   quoteLeadId: string | null;
   purchaseId: string | null;
@@ -634,17 +635,22 @@ async function conversation(m: Incoming): Promise<void> {
     if (id === "consent:yes") {
       console.log(`[CONSENT] ...${to.slice(-4)} agreed at ${new Date().toISOString()} (text v3: no-liability + no illegal goods)`);
       u.step = "ASK_NAME";
-      await wa.sendText(to, "Thank you 🙏 What's your first name?");
+      await wa.sendText(to, "Thank you 🙏 What's your *first name and town*? e.g. _Sizwe, Bulawayo_");
       return;
     }
     if (id === "consent:no") return void (await wa.sendText(to, "No problem. We need this to connect you with people, so we can't continue without it. Type HI if you change your mind."));
     if (id === "terms") return showTerms(to);
-    return askConsent(to);
+    // Remember what they came for, so it happens straight after sign-up. Nothing is acted on before "I agree".
+    if (!id && text && firstIntent(text) && !u.firstAsk) u.firstAsk = clean(text, 300);
+    return askConsent(to, u.firstAsk ?? null);
   }
   if (u.step === "ASK_NAME") {
-    if (!text) return void (await wa.sendText(to, "Please type your first name."));
-    u.name = clean(text, 30);
-    return askCity(u);
+    if (!text) return void (await wa.sendText(to, "Please type your first name and town, e.g. _Sizwe, Bulawayo_."));
+    const town = typedCity(text);
+    u.name = clean(nameWithoutTown(text, town?.name ?? null), 30) || clean(text, 30);
+    if (!town) return askCity(u);
+    u.city = town.key;
+    return finishSignup(u);
   }
   if (u.step === "ASK_CITY") {
     if (id.startsWith("citypage:")) return askCity(u, Number(id.slice(9)) || 0);
@@ -657,12 +663,7 @@ async function conversation(m: Incoming): Promise<void> {
       return findSummary(u);
     }
     u.changingCity = false;
-    if (first) {
-      ledger.welcome(u.phone, WELCOME_CREDITS);
-      u.lastWeekly = weekKey(); // sign-up week is covered by the welcome credits
-      track("signed_up", to, { city: city.key });
-      return askRole(u);
-    }
+    if (first) return finishSignup(u);
     return showMenu(u, `📍 Your town is now ${city.name}.`);
   }
 
@@ -672,11 +673,16 @@ async function conversation(m: Incoming): Promise<void> {
   }
   if (u.step === "ASK_ROLE") {
     const next = id === "role:buy" ? "find" : id === "role:sell" ? "sell" : id === "role:both" ? "menu" : null;
+    if (next === "find") {
+      track("role_chosen", to, { role: "buyer" });
+      u.draft = { mode: "find" };
+      return askFindText(u);
+    }
     if (next) {
-      track("role_chosen", to, { role: next === "find" ? "buyer" : next === "sell" ? "seller" : "both" });
+      track("role_chosen", to, { role: next === "sell" ? "seller" : "both" });
       return startProfile(
         u,
-        "Great 👍 First, a quick profile. Everyone on Scoutly has one, so people know who they're dealing with before swapping numbers. It also means you're ready the day you sell something.",
+        "Great 👍 First, a quick profile, so buyers know who they're dealing with before swapping numbers. It takes 1 minute.",
         next,
       );
     }
@@ -810,7 +816,6 @@ async function conversation(m: Incoming): Promise<void> {
       case "menu:main":
         return showMenu(u, "Main menu");
       case "menu:find":
-        if (!u.profile) return startProfile(u, "Before you search, a quick profile. Sellers see it before they swap numbers with you. It takes 1 minute.", "find");
         u.draft = { mode: "find" };
         return askFindText(u);
       case "menu:market":
@@ -840,11 +845,6 @@ async function conversation(m: Incoming): Promise<void> {
       // Typing straight away = "I'm looking for this".
       if (text.length >= 3) {
         if (await refusedAsBanned(u, text)) return;
-        if (!u.profile) {
-          await startProfile(u, "Got it 👍 Before we search, a quick profile. Sellers see it before they swap numbers with you. It takes 1 minute.", "find");
-          u.draft.text = clean(text, 300);
-          return;
-        }
         return quickFind(u, text);
       }
       return didntGetThat(u);
@@ -1144,10 +1144,16 @@ async function conversation(m: Incoming): Promise<void> {
 
 // ---------------------------------------------------------------- onboarding & menu
 
-async function askConsent(to: string): Promise<void> {
+async function askConsent(to: string, firstAsk: string | null = null): Promise<void> {
+  const intent = firstAsk ? firstIntent(firstAsk) : null;
+  const goal =
+    intent === "find" ? `Let's find *${fit(subjectOf(firstAsk ?? ""), 50)}* for you in 3 quick steps.\n\n`
+    : intent === "sell" ? "Let's get what you're selling listed.\n\n"
+    : intent === "shop" ? "Let's put your shop on Scoutly.\n\n"
+    : "";
   await wa.sendButtons(
     to,
-    `👋 Welcome to *${env.APP_NAME}*.\n\nTell us what you're looking for and we'll show you who's selling it: cars, fridges, carpenters, mechanics and more. Or sell your own things and services.\n\nBy tapping *I agree* you agree that:\n• we store your name, town, profile and posts\n• we share your phone number with another person *only when you both agree* to swap numbers, and never before\n• no illegal goods or services are allowed\n• ${env.APP_NAME} only connects people. We aren't part of any deal and aren't responsible for it.`,
+    `👋 Welcome to *${env.APP_NAME}*.\n\n${goal}Tell us what you're looking for and we'll show you who's selling it: cars, fridges, carpenters, mechanics and more. Or sell your own things and services.\n\nBy tapping *I agree* you agree that:\n• we store your name, town, profile and posts\n• we share your phone number with another person *only when you both agree* to swap numbers, and never before\n• no illegal goods or services are allowed\n• ${env.APP_NAME} only connects people. We aren't part of any deal and aren't responsible for it.`,
     [
       { id: "consent:yes", title: "I agree" },
       { id: "terms", title: "Read the rules" },
@@ -1212,6 +1218,51 @@ async function askRole(u: User): Promise<void> {
       ],
     ),
   );
+}
+
+/** What a new person's first message is asking for. Greetings and one-word messages: nothing (they get the usual question). */
+function firstIntent(text: string): "find" | "sell" | "shop" | null {
+  const t = text.trim();
+  if (t.length < 3 || GREETING.test(t) || /^(hi|hie|hello|hey)\s+from\s+scoutly/i.test(t) || /^(ok|okay|yes|no|help|terms|menu)\W*$/i.test(t)) return null;
+  if (/^shop$/i.test(t) || /\b(i own a shop|my shop|register (my )?shop)\b/i.test(t)) return "shop";
+  if (/\b(sell|selling|for sale|ndiri kutengesa|ndinotengesa|ngiyathengisa|ngithengisa)\b/i.test(t)) return "sell";
+  return t.split(/\s+/).length >= 2 || understand(t, CITIES).category ? "find" : null;
+}
+
+/** "Sizwe, Bulawayo" / "I'm Sizwe from Gwanda" → "Sizwe". */
+function nameWithoutTown(text: string, town: string | null): string {
+  let t = text;
+  if (town) t = t.replace(new RegExp(`\\b${town}\\b`, "i"), " ");
+  t = t.replace(/\b(my name is|i am|i'm|im|this is|from|in|stay|staying|live|living|at)\b/gi, " ").replace(/[,;.!\-]+/g, " ");
+  return t.trim().split(/\s+/).slice(0, 2).join(" ");
+}
+
+/** End of sign-up (consent, name, town done): free credits, then straight to what they came for. */
+async function finishSignup(u: User): Promise<void> {
+  ledger.welcome(u.phone, WELCOME_CREDITS);
+  u.lastWeekly = weekKey(); // sign-up week is covered by the welcome credits
+  track("signed_up", u.phone, { city: u.city ?? "", via: u.firstAsk ? "first_message" : "menu" });
+  const ask = u.firstAsk ?? null;
+  const intent = ask ? firstIntent(ask) : null;
+  u.firstAsk = null;
+  const credit = `🎁 Welcome, ${u.name}! You have ${WELCOME_CREDITS} free credits. Searching and listing are free; a number swap uses 1 credit, only when both sides agree.`;
+  if (intent === "find" && ask) {
+    if (await refusedAsBanned(u, ask)) return;
+    await wa.sendText(u.phone, `${credit}\n\nNow, your search 👇`);
+    u.step = "MENU";
+    return quickFind(u, ask);
+  }
+  if (intent === "sell") {
+    track("role_chosen", u.phone, { role: "seller" });
+    await wa.sendText(u.phone, credit);
+    return startProfile(u, "To sell, you need a quick profile, so buyers know who they're dealing with before swapping numbers. It takes 1 minute.", "sell");
+  }
+  if (intent === "shop") {
+    track("role_chosen", u.phone, { role: "shop" });
+    await wa.sendText(u.phone, credit);
+    return askShopDetails(u);
+  }
+  return askRole(u);
 }
 
 async function startProfile(u: User, intro: string, next: Draft["next"] = "menu"): Promise<void> {

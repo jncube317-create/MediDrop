@@ -160,22 +160,22 @@ async function onboard(phone: string, name: string, role: "buy" | "sell" = "buy"
   check(has(r, phone, /You have 3 free credits/), `${name}: 3 free credits on sign-up`);
   check(has(r, phone, /role:buy/) && has(r, phone, /role:sell/) && has(r, phone, /role:shop "🏪 I own a shop"/), `${name}: asked: buying, selling or own a shop`);
   r = await send(phone, { reply: role === "buy" ? "role:buy" : "role:sell" });
-  check(has(r, phone, /quick profile[\s\S]*Everyone on Scoutly has one/) && has(r, phone, /Step 1 of 3/) && has(r, phone, /prof:usename/), `${name}: everyone starts a profile`);
+  if (role === "buy") {
+    check(has(r, phone, /What are you looking for\? Say it all in \*one message\*/) && !has(r, phone, /Step 1 of 3/), `${name}: buyers go straight to a one-message search (no profile needed)`);
+    return send(phone, { text: "MENU" });
+  }
+  check(has(r, phone, /quick profile, so buyers know who they're dealing with/) && has(r, phone, /Step 1 of 3/) && has(r, phone, /prof:usename/), `${name}: sellers start a profile`);
   r = await send(phone, { reply: "prof:usename" });
   check(has(r, phone, /Step 2 of 3/), `${name}: profile asks about them`);
   r = await send(phone, { text: "short" });
   check(has(r, phone, /at least one full sentence/), `${name}: too-short description is refused`);
-  r = await send(phone, { text: role === "buy" ? "Teacher in Bulawayo, buying for my family." : "Appliances and painting. Bulawayo, 5 years' experience, fair prices." });
+  r = await send(phone, { text: "Appliances and painting. Bulawayo, 5 years' experience, fair prices." });
   check(has(r, phone, /Step 3 of 3[\s\S]*profile photo/), `${name}: profile asks for a photo`);
   r = await send(phone, { text: "no photo" });
   check(has(r, phone, /profile photo is needed/), `${name}: the photo is required`);
   r = await send(phone, { image: "media-9" }, 700);
   check(has(r, phone, new RegExp(`\\[photo [a-f0-9-]{36}\\.jpg\\][\\s\\S]*This is what people will see[\\s\\S]*\\*${name}\\*[\\s\\S]*New member · No ratings yet`)) && has(r, phone, /prof:ok/), `${name}: profile preview shows the photo, name, rating and description`);
   r = await send(phone, { reply: "prof:ok" });
-  if (role === "buy") {
-    check(has(r, phone, /profile is ready/) && has(r, phone, /What are you looking for\? Say it all in \*one message\*/), `${name}: buyer's profile saved, straight into a one-message search`);
-    return send(phone, { text: "MENU" });
-  }
   check(has(r, phone, /profile is ready[\s\S]*first item or service/) && has(r, phone, /kind:item/), `${name}: seller's profile saved, straight into listing`);
   return r;
 }
@@ -296,7 +296,13 @@ async function main(): Promise<void> {
     check(has(r, BUYER2, /licensed pharmacies[\s\S]*prescription/), "searching for medicine is allowed and goes to licensed pharmacies");
     await send(BUYER2, { text: "MENU" });
     r = await send(BUYER2, { reply: "menu:sell" });
-    r = await send(BUYER2, { reply: "kind:item" });
+    check(has(r, BUYER2, /Before you list, let's set up your profile/) && has(r, BUYER2, /Step 1 of 3/), "a buyer with no profile is asked for one before selling");
+    await send(BUYER2, { reply: "prof:usename" });
+    await send(BUYER2, { text: "Nurse in Bulawayo, selling a few things at home." });
+    await send(BUYER2, { image: "media-12" }, 700);
+    r = await send(BUYER2, { reply: "prof:ok" });
+    check(has(r, BUYER2, /profile is ready[\s\S]*first item or service/), "once the profile is done, the buyer goes straight into selling");
+    await send(BUYER2, { reply: "kind:item" });
     r = await send(BUYER2, { reply: "cat:pharmacy" });
     check(has(r, BUYER2, /Only \*licensed pharmacies\* can list medicines/), "a non-pharmacy can't open the medicines category to sell");
     r = await send(BUYER2, { text: "PHARMACY" });
@@ -596,7 +602,7 @@ async function main(): Promise<void> {
     r = await send(SHOP1, { text: "no photo sorry" });
     check(has(r, SHOP1, /Please send a \*photo\* of your shop front/), "the shop photo is required");
     r = await send(SHOP1, { image: "media-31" }, 700);
-    check(has(r, ADMIN, /^\[image\] [^ ]+\.jpg · 👤 Owner's profile photo: Mai Tino/m) && has(r, ADMIN, /^\[photo [a-f0-9-]{36}\.jpg\] 🏪 \*Shop application\*/m), "admin sees the owner's profile photo, then the application with the shop photo");
+    check(has(r, ADMIN, /^\[photo [a-f0-9-]{36}\.jpg\] 🏪 \*Shop application\*/m) && !has(r, ADMIN, /Owner's profile photo/), "admin sees the application with the shop photo (owner has no profile photo yet, so none is sent)");
     check(has(r, SHOP1, /check your shop/) && has(r, ADMIN, /Shop application[\s\S]*🏪 Tino's Superette \(Grocery shop\)\n🕒 open 7am to 8pm daily\n📍 Bulawayo suburbs/), "shop application (with area) goes to admin");
     r = await send(ADMIN, { reply: option(r, ADMIN, /^shop:ok:\d+/) });
     check(has(r, SHOP1, /Tino's Superette\* is approved/) && has(r, SHOP1, /Your price list\* \(2 products\)[\s\S]*tap \*Copy\*/), "approved shop gets its price list");
@@ -843,6 +849,27 @@ async function main(): Promise<void> {
     r = await send(CUSTOMER, { reply: "bogus:thing" });
     check(has(r, CUSTOMER, /didn't get that/), "unknown taps get a friendly re-prompt");
 
+    {
+      // A new person whose first message is a search: consent stays whole, then name + town in one message,
+      // then their search runs straight away (no retyping, no profile for buyers).
+      const NEW1 = "263785555512";
+      NAMES[NEW1] = "NEWBUYER";
+      let n = await send(NEW1, { text: "Looking for a fridge under $200" });
+      check(has(n, NEW1, /Welcome to \*Scoutly\*[\s\S]*Let's find \*a fridge\* for you in 3 quick steps/) && has(n, NEW1, /we store your name, town[\s\S]*only when you both agree[\s\S]*no illegal goods[\s\S]*aren't responsible/) && has(n, NEW1, /consent:yes/) && has(n, NEW1, /terms/), "first message remembered; consent still has every point and Read the rules");
+      check(!n.some((m) => m.to === NEW1 && /cards|Swipe|carousel/i.test(m.body)), "nothing is searched before they agree");
+      n = await send(NEW1, { reply: "consent:yes" });
+      check(has(n, NEW1, /first name and town\*\? e\.g\. _Sizwe, Bulawayo_/), "name and town asked in one message");
+      n = await send(NEW1, { text: "Nomvula, Bulawayo" }, 700);
+      check(has(n, NEW1, /Welcome, Nomvula! You have 3 free credits[\s\S]*a number swap uses 1 credit, only when both sides agree/), "free credits and how swaps work are still explained");
+      check(has(n, NEW1, /fridge/i) && !has(n, NEW1, /role:buy|Step 1 of 3|What are you looking for/), "their search runs straight away: no role question, no profile, no retyping");
+      n = await send(NEW1, { text: "MENU" });
+      const NEW2 = "263785555513";
+      NAMES[NEW2] = "NEWHI";
+      await send(NEW2, { text: "hi" });
+      await send(NEW2, { reply: "consent:yes" });
+      n = await send(NEW2, { text: "I'm Tino from Gwanda" });
+      check(has(n, NEW2, /Welcome to Scoutly, Tino/) && has(n, NEW2, /role:buy/), "'hi' first: name and town read from one sentence, then the usual buying/selling question");
+    }
     const failed = process.exitCode === 1;
     console.log(failed ? "\n✘ Some checks failed" : "\n✔ All checks passed");
   } finally {
