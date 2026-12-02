@@ -345,6 +345,7 @@ export async function initState(): Promise<void> {
     tidyShopData();
     recategoriseListings();
     withdrawUnrelatedLeads();
+    void closeMercuryPost();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
     // Keep the free Supabase project awake: it pauses after a quiet week. A tiny write every 6 hours.
@@ -1705,6 +1706,16 @@ function recategoriseListings(): void {
       console.log(`[LISTING] ${l.id} moved from Something else to ${guess}`);
     }
   }
+}
+
+/** Zolile, 2 Dec: N-1019 asked for mercury for gold mining. Close it once, politely, and give back any held credits. */
+async function closeMercuryPost(): Promise<void> {
+  const need = needs.get("N-1019");
+  if (!need || need.status !== "OPEN" || !/mercury/i.test(need.text)) return;
+  await closeNeed(need, "CLOSED");
+  track("post_closed_by_admin", need.owner, { need: need.id, reason: "mercury" });
+  console.log(`[POSTS] ${need.id} closed (mercury)`);
+  await tell(need.owner, `Sorry, ${env.APP_NAME} can't help with mercury, so we've closed your post "${fit(need.text, 60)}". Nothing was charged.\n\nFor other mining equipment and supplies, try the new ⛏️ *Mining & equipment* category. Type MENU any time.`);
 }
 
 function tidyShopData(): void {

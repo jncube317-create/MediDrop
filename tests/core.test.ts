@@ -398,3 +398,11 @@ test("brands, singular words and typos go straight to the right category", () =>
   assert.equal(guessCategory("water pump"), undefined, "'pump' is never read as 'puma'");
   assert.equal(guessCategory("something nice for my mom"), undefined, "still asks when there's nothing to go on");
 });
+
+test("mining & equipment: English, Shona and Ndebele words find it; 'mine' as a word doesn't", () => {
+  for (const t of ["Looking for a stamp mill in Gwanda", "jackhammer with drill steels", "gold detector for sale", "ball mill 2 tonne", "mining helmet and cap lamp", "ndiri kutsvaga mugodhi equipment", "ngifuna izinto zomgodi umgodi"])
+    assert.equal(guessCategory(t), "mining", t);
+  assert.equal(guessCategory("that phone is mine"), "phones");
+  assert.equal(guessCategory("Need a borehole drilled"), "borehole");
+  assert.equal(guessCategory("Defy fridge 250l"), "appliances");
+});

@@ -13,6 +13,19 @@ const WORDS: Record<string, string[]> = {
   appliances: ["defy", "hisense", "kic", "capri", "univa", "sinotec", "telefunken", "bosch", "kenwood", "russell hobbs", "dvd player", "dvd", "decoder", "home theatre", "fridge", "fridges", "refrigerator", "freezer", "deep freezer", "stove", "microwave", "washing machine", "kettle", "tv", "television", "aircon", "air conditioner", "heater", "geyser", "iron", "blender", "toaster", "dishwasher", "gas stove", "hot plate"],
   furniture: ["ottoman", "recliner", "sofa", "couch", "lounge suite", "bed", "mattress", "table", "chair", "chairs", "wardrobe", "desk", "cabinet", "dining", "dining set", "bunk bed", "headboard", "dressing table", "bookshelf", "curtains", "carpet"],
   building: ["roof", "jojo", "jojo tank", "water tank", "door", "doors", "window", "windows", "cement", "bricks", "roofing", "roofing sheets", "tiles", "timber", "gate", "steel door", "sand", "river sand", "pit sand", "quarry", "ibr", "zinc", "paint tin", "wall tiles", "hardware", "wheelbarrow", "pvc pipe", "door frame", "brickforce", "rhinoboard"],
+  // mining (Zolile, 2 Dec). Shona/Ndebele words to be checked by Zolile and Joshua.
+  mining: [
+    "mining", "mining equipment", "mining supplies", "mining tools", "gold mining", "small scale mining", "small-scale mining",
+    "stamp mill", "stamp mills", "ball mill", "ball mills", "hammer mill", "hammermill", "jaw crusher", "rock crusher", "ore crusher",
+    "jackhammer", "jackhammers", "jack hammer", "rock drill", "drill steel", "drill steels", "mining compressor",
+    "sluice", "sluice box", "shaking table", "gold concentrator", "gold detector", "gold detectors", "metal detector", "metal detectors",
+    "gold panning", "panning dish", "gold pan", "ore", "gold ore", "headgear", "mining hoist", "shaft sinking", "mining claim",
+    "hard hat", "mining helmet", "cap lamp", "mining boots", "assay", "assaying", "elution", "carbon in leach",
+    // Shona
+    "mugodhi", "migodhi", "kuchera goridhe", "goridhe",
+    // Ndebele
+    "umgodi", "imigodi", "igolide",
+  ],
   phones: ["cable", "huawei", "tecno", "infinix", "itel", "xiaomi", "redmi", "oppo", "nokia", "hp", "dell", "lenovo", "acer", "asus", "macbook", "apple", "sony", "jbl", "phone", "phones", "iphone", "samsung", "laptop", "laptops", "tablet", "ipad", "smartphone", "charger", "airpods", "computer", "ps5", "ps4", "playstation", "xbox", "earphones", "speaker", "router", "camera", "smartwatch"],
   fashion: ["polo shirt", "nike", "adidas", "puma", "jordan", "jordans", "air force", "converse", "vans", "reebok", "new balance", "timberland", "crocs", "gucci", "zara", "shoe", "sneaker", "shoes", "sneakers", "dress", "dresses", "clothes", "jacket", "sandals", "handbag", "jeans", "shirt", "suit", "uniform", "uniforms", "heels", "boots", "skirt", "trousers", "hoodie", "tracksuit"],
   property: ["boarding house", "room to rent", "rooms to rent", "house", "room", "rooms", "flat", "apartment", "cottage", "stand", "land", "plot", "rent", "rental", "to rent", "lodge", "bedroom", "bedroomed", "office space", "shop space", "boarding", "accommodation", "garden flat", "townhouse"],

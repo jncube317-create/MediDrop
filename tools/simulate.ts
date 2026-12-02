@@ -896,6 +896,9 @@ async function main(): Promise<void> {
       await send(NEW2, { reply: "consent:yes" });
       n = await send(NEW2, { text: "I'm Tino from Gwanda" });
       check(has(n, NEW2, /Welcome to Scoutly, Tino/) && has(n, NEW2, /role:buy/), "'hi' first: name and town read from one sentence, then the usual buying/selling question");
+      n = await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "Looking for a stamp mill" });
+      check(has(n, NEW2, /Mining & equipment|stamp mill/i) && !has(n, NEW2, /Which category/), "a mining search lands in Mining & equipment with no category question");
     }
     const failed = process.exitCode === 1;
     console.log(failed ? "\n✘ Some checks failed" : "\n✔ All checks passed");
