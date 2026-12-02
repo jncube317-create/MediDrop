@@ -294,6 +294,7 @@ async function main(): Promise<void> {
     check(has(r, BUYER2, /don't type phone numbers/), "phone numbers in messages are refused");
     r = await send(BUYER2, { text: "Panado and cough syrup for my child" });
     check(has(r, BUYER2, /licensed pharmacies[\s\S]*prescription/), "searching for medicine is allowed and goes to licensed pharmacies");
+    check(has(r, ADMIN, /Nobody found yet[\s\S]*looking%20for%20medicine%20on%20Scoutly/) && !has(r, ADMIN, /text=[^\s]*Panado/), "a medicine request's forward link never names the medicine");
     await send(BUYER2, { text: "MENU" });
     r = await send(BUYER2, { reply: "menu:sell" });
     check(has(r, BUYER2, /Before you list, let's set up your profile/) && has(r, BUYER2, /Step 1 of 3/), "a buyer with no profile is asked for one before selling");
@@ -899,6 +900,12 @@ async function main(): Promise<void> {
       n = await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "Looking for a stamp mill" });
       check(has(n, NEW2, /Mining & equipment|stamp mill/i) && !has(n, NEW2, /Which category/), "a mining search lands in Mining & equipment with no category question");
+      check(has(n, ADMIN, /🙋 \*Nobody found yet\* \(N-\d+\)[\s\S]*stamp mill[\s\S]*https:\/\/wa\.me\/\?text=Hi%20%F0%9F%91%8B%20Someone%20in%20[\s\S]*REPLY 0\d+ Hi /), "a real post with no match alerts the admin with a forward link and a ready REPLY");
+      {
+        const alert = n.filter((m) => m.to === ADMIN).map((m) => JSON.stringify(m)).find((t) => t.includes("Nobody found yet")) ?? "";
+        const forward = alert.match(/https:\/\/wa\.me\/\?text=(\S+)/)?.[1] ?? "";
+        check(forward.length > 0 && !decodeURIComponent(forward.replace(/\\n.*$/, "")).includes(NEW2.slice(3)), "the forward link doesn't contain the customer's number");
+      }
       n = await send(NEW2, { text: "Looking for silver mercury for gold mining" });
       check(has(n, NEW2, /can't accept that/) && has(n, ADMIN, /Blocked\* \(word: "mercury"\)/), "mercury is refused and the admin is alerted");
       n = await send(ADMIN, { text: "MOVE N-1020 appliances" });

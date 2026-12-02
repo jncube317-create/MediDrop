@@ -171,6 +171,7 @@ interface Need {
   connections: number;
   understood?: boolean; // false = the bot had to ask for the category (words to add to the list)
   also?: string[]; // other categories (same kind) whose providers also get it: a word both use, e.g. "geyser"
+  noMatchAlerted?: boolean; // the admin was told nobody matched (once per post)
   priceAlerted?: string[]; // products this search was already alerted about
   shopAsks?: ShopAsk[]; // "Ask all shops": which shops got this request and what they replied
 }
@@ -2480,6 +2481,7 @@ async function showItemCards(u: User, need: Need): Promise<void> {
   }
   if (found.length === 0) {
     if (ad) await sendAdCard(u.phone, ad);
+    void alertNoMatch(u, need);
     if (need.category === "groceries" || need.category === "carparts")
       return void (await wa.sendButtons(
         u.phone,
@@ -2547,6 +2549,28 @@ function searchLine(need: Need): string {
     .join(" · ");
 }
 
+/**
+ * Zolile, 2 Dec: hand-matching while sellers are few. When a real post finds nobody, the admin gets the request,
+ * a link to forward to a possible seller (no customer details in it) and a ready REPLY for the customer.
+ * Once per post; the admin's own posts are skipped.
+ */
+async function alertNoMatch(u: User, need: Need): Promise<void> {
+  if (!env.ADMIN_PHONE || isAdmin(u.phone) || need.noMatchAlerted) return;
+  need.noMatchAlerted = true;
+  track("admin_no_match_alert", u.phone, { category: need.category, need: need.id });
+  const what = fit(subjectOf(need.text), 50);
+  const first = (u.profile?.name ?? u.name ?? "there").split(" ")[0];
+  const town = need.anywhere ? "Zimbabwe" : cityName(need.city);
+  const service = getCategory(need.category)?.kind === "service";
+  const forSeller = need.category === "pharmacy"
+    ? `Hi 👋 Someone in ${town} is looking for medicine on Scoutly. If you're a licensed pharmacy, join free and requests come straight to you: wa.me/${env.BOT_PHONE}?text=PHARMACY` // no medicine names to strangers
+    : `Hi 👋 Someone in ${town} is looking for ${what}${budgetOf(need) ? ` (budget up to ${budgetOf(need)})` : ""}. ${service ? "If you do this work" : "If you have one"}, list it free on Scoutly and they'll be sent straight to you: wa.me/${env.BOT_PHONE}?text=Hi`;
+  await tell(
+    env.ADMIN_PHONE,
+    `🙋 *Nobody found yet* (${need.id})\n${nameOf(u.phone)} (${prettyPhone(u.phone)}) wants:\n"${fit(need.text.replace(/\s+/g, " "), 160)}"\n${searchLine(need)}\n\nThe post stays open ${NEED_TTL_DAYS} days. Anyone who lists a match gets it automatically.\n\n*1. Find a seller:* tap to forward this to a contact or group (the customer's details aren't in it):\nhttps://wa.me/?text=${encodeURIComponent(forSeller)}\n\n*2. Tell the customer you're on it:*\nREPLY ${u.phone.replace(/^263/, "0")} Hi ${first} 👋 We're personally looking for ${service ? "someone" : "a seller"} for your request. We'll message you here as soon as we find one 🙏`,
+  );
+}
+
 async function sendAdCard(to: string, ad: Ad): Promise<void> {
   await wa.sendButtons(to, `📣 *Sponsored*\n${ad.text}`, [{ id: `adtap:${ad.id}`, title: "Contact them" }], ad.photo ? { imageUrl: ad.photo } : {});
 }
@@ -2566,7 +2590,10 @@ async function sendToProviders(u: User, need: Need): Promise<void> {
   }
   if (ad) await sendAdCard(u.phone, ad);
   for (const l of matches) await createProviderLead(need, l);
-  if (matches.length === 0) await searchOptions(u, need, `🔎 ${searchLine(need)}\n\nTap *Alert me* to hear when someone joins, or *Edit search* if we got something wrong.`);
+  if (matches.length === 0) {
+    await searchOptions(u, need, `🔎 ${searchLine(need)}\n\nTap *Alert me* to hear when someone joins, or *Edit search* if we got something wrong.`);
+    void alertNoMatch(u, need);
+  }
 }
 
 // ---------------------------------------------------------------- phone shops: list, paid number, Ask all shops
