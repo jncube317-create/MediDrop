@@ -348,6 +348,7 @@ export async function initState(): Promise<void> {
     recategoriseListings();
     withdrawUnrelatedLeads();
     void closeMercuryPost();
+    void listWallace();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
     // Keep the free Supabase project awake: it pauses after a quiet week. A tiny write every 6 hours.
@@ -1718,6 +1719,37 @@ async function closeMercuryPost(): Promise<void> {
   track("post_closed_by_admin", need.owner, { need: need.id, reason: "mercury" });
   console.log(`[POSTS] ${need.id} closed (mercury)`);
   await tell(need.owner, `Sorry, ${env.APP_NAME} can't help with mercury, so we've closed your post "${fit(need.text, 60)}". Nothing was charged.\n\nFor other mining equipment and supplies, try the new ⛏️ *Mining & equipment* category. Type MENU any time.`);
+}
+
+/**
+ * Zolile, 2 Dec: Wallace Bongani signed up and posted "I do construction work and also specialize in Carpentry
+ * works" (N-1026) as a request. He offers these services, so list him under Carpentry & furniture and
+ * Building & painting, close the post, and tell him. Runs once (only while he has no listings).
+ */
+async function listWallace(): Promise<void> {
+  const phone = "263772120326";
+  const u = users.get(phone);
+  const post = needs.get("N-1026");
+  if (!u || !post || post.owner !== phone || post.status !== "OPEN") return;
+  if ([...listings.values()].some((l) => l.owner === phone)) return;
+  const made: string[] = [];
+  for (const key of ["carpentry", "painting"]) {
+    const cat = getCategory(key)!;
+    const l: Listing = {
+      id: `O-${++listingSeq}`, owner: phone, kind: "service", category: key, city: u.city ?? "byo", nationwide: false,
+      title: `${u.name ?? "Wallace Bongani"} · ${cat.name}`, text: "Construction work and carpentry.",
+      priceCents: null, priceText: null, townPrices: null, condition: null, mileageKm: null, photos: [],
+      active: true, sold: false, ratingSum: 0, ratingCount: 0, jobs: 0, strikes: 0, sample: false, sampleQuote: null,
+      createdAt: Date.now(), confirmedAt: Date.now(),
+    };
+    listings.set(l.id, l);
+    made.push(`${l.id} ${cat.name}`);
+    track("listing_created", phone, { category: key, kind: "service", byAdmin: true });
+  }
+  await closeNeed(post, "CLOSED");
+  console.log(`[LISTING] Wallace listed: ${made.join(", ")}; ${post.id} closed`);
+  await tell(phone, `Hi Wallace 👋 We've set you up on Scoutly as a provider of *Carpentry & furniture* and *Building & painting* in ${cityName(u.city ?? "byo")}.\n\nWhen someone posts a matching job, it comes to you here with their budget and timing. You only use a credit if you both agree to swap numbers. You have ${credits(ledger.balance(phone))}.\n\nTo get picked more often:\n• Type *MENU* → *🪪 My profile* to add a photo of your work\n• Type *PRICES* and your prices, e.g. _Bulawayo from $50_`);
+  if (env.ADMIN_PHONE) await tell(env.ADMIN_PHONE, `✅ Wallace Bongani listed: ${made.join(" · ")}. Post N-1026 closed and he's been told.`);
 }
 
 function tidyShopData(): void {
