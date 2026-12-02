@@ -37,6 +37,15 @@ test("unrelated jobs never reach a provider (real case: a borehole driller got a
   assert.ok(!eligible(garden, venue), "a garden-boy job doesn't reach an event venue over one shared word");
 });
 
+test("borehole searches in English, Shona and Ndebele land in Borehole & water", () => {
+  for (const t of ["I need a borehole drilled", "borhole flushing", "bore hole siting in Cowdray Park", "solar pump for my borehole",
+    "Ndoda kuchera chibhorani", "ndoda tsime", "ngifuna ukugebha umthombo", "ngicela ibhorehole"])
+    assert.equal(guessCategory(t), "borehole", t);
+  assert.equal(guessCategory("looking for a plumber"), "plumbing");
+  assert.equal(guessCategory("water tank"), "building", "a tank on its own is still an item");
+  assert.equal(guessCategory("boho dress"), "fashion");
+});
+
 test("keywords drop filler words, numbers and short words", () => {
   assert.deepEqual(keywords("I need someone to FIX my wardrobe door under 3000"), ["wardrobe", "door"]);
 });
@@ -191,7 +200,8 @@ test("phone numbers are shown nicely", () => {
 // ---------------------------------------------------------------- data
 
 test("categories, towns and bundles fit WhatsApp limits", () => {
-  for (const kind of ["item", "service"] as const) assert.ok(categoriesOf(kind).length <= LIMITS.listRowsMax, kind);
+  // Longer lists are shown in pages of 9 plus a "More" row; keep it to 2 pages.
+  for (const kind of ["item", "service"] as const) assert.ok(categoriesOf(kind).length <= 18, kind);
   assert.ok(CITIES.length <= LIMITS.listRowsMax);
   for (const c of CATEGORIES) {
     assert.ok(c.name.length <= LIMITS.listRowTitle, c.name);

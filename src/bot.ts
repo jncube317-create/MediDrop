@@ -54,7 +54,7 @@ import { formatLocalNumber, networkMatches, normalizeZwMobile, toLocalNumber } f
 import { track } from "./analytics";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
-import { understand, subjectOf } from "./parse";
+import { understand, subjectOf, guessCategory } from "./parse";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
 import { readPriceSheet } from "./sheet";
 import type { CarouselCard } from "./limits";
@@ -338,6 +338,7 @@ export async function initState(): Promise<void> {
     tplCount = saved.tplCount ?? 0;
     msgWarned = saved.msgWarned ?? 0;
     tidyShopData();
+    recategoriseListings();
     withdrawUnrelatedLeads();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
@@ -912,6 +913,7 @@ async function conversation(m: Incoming): Promise<void> {
 
     case "CAT_PICK": {
       if (id === "cat:more" || id.startsWith("cat:more:")) return askAnyCategory(u, true, Number(id.split(":")[2] ?? 0) || 0);
+      if (id.startsWith("catpage:")) return askCategory(u, Number(id.slice(8)) || 0);
       const cat = id.startsWith("cat:") ? getCategory(id.slice(4)) : undefined;
       if (!cat) return didntGetThat(u);
       if (cat.pharmacyOnly && (u.draft.mode === "sell" || u.draft.mode === "ad") && !u.pharmacy) {
@@ -1565,6 +1567,18 @@ function withdrawUnrelatedLeads(): void {
   }
 }
 
+/** Listings that sat under "Something else" before their own category existed (e.g. borehole drillers) move to it. */
+function recategoriseListings(): void {
+  for (const l of listings.values()) {
+    if (l.category !== "other" || !l.active) continue;
+    const guess = guessCategory(`${l.title} ${l.text}`);
+    if (guess === "borehole") {
+      l.category = guess;
+      console.log(`[LISTING] ${l.id} moved from Something else to ${guess}`);
+    }
+  }
+}
+
 function tidyShopData(): void {
   for (const p of products.values()) p.name = cleanProductName(p.name);
   for (const u of users.values()) {
@@ -1999,15 +2013,21 @@ async function askKind(u: User, mode: Mode): Promise<void> {
   );
 }
 
-async function askCategory(u: User): Promise<void> {
+/** Items or services list. A WhatsApp list holds 10 rows, so longer lists come in pages of 9 plus "More". */
+async function askCategory(u: User, page = 0): Promise<void> {
   u.step = "CAT_PICK";
   const kind = u.draft.kind ?? "item";
+  const all = categoriesOf(kind).map((c) => ({ id: `cat:${c.key}`, title: c.name, description: fit(`e.g. ${c.example}`, 72) }));
+  const pages = all.length <= 10 ? 1 : Math.ceil(all.length / 9);
+  const pg = Math.min(Math.max(0, page), pages - 1);
+  const rows = pages === 1 ? all : all.slice(pg * 9, pg * 9 + 9);
+  if (pages > 1) rows.push({ id: `catpage:${(pg + 1) % pages}`, title: pg + 1 < pages ? "➕ More" : "↩️ Back to start", description: `Page ${pg + 1} of ${pages}` });
   await prompt(u, () =>
     wa.sendList(
       u.phone,
       kind === "item" ? "Pick the category. New and pre-loved are both welcome." : "Pick the closest service.",
       "Categories",
-      categoriesOf(kind).map((c) => ({ id: `cat:${c.key}`, title: c.name, description: fit(`e.g. ${c.example}`, 72) })),
+      rows,
       kind === "item" ? "Items" : "Services",
     ),
   );

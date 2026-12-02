@@ -37,6 +37,7 @@ export const CATEGORIES: Category[] = [
   { key: "events", kind: "service", name: "Venues & events", example: "Venue for 40 people / DJ / catering", people: "event providers", swapCost: 1, listDesc: "Garden venue for up to 150 guests, with chairs, tables and parking." },
   { key: "printing", kind: "service", name: "Printing & branding", example: "200 vinyl stickers / T-shirt printing", people: "printers", swapCost: 1, listDesc: "T-shirts, banners, stickers and business cards. 24-hour turnaround." },
   { key: "moving", kind: "service", name: "Moving & transport", example: "Move a fridge from City Hall to Country Park", people: "movers", swapCost: 1, listDesc: "1-tonne truck for house moves and deliveries, in town and nationwide." },
+  { key: "borehole", kind: "service", name: "Borehole & water", example: "Drill a borehole / solar pump / borehole repair", people: "borehole drillers", swapCost: 1, listDesc: "Borehole siting, drilling, flushing, pumps and solar pumps. Bulawayo and nationwide." },
   { key: "other", kind: "service", name: "Something else", example: "Tell us what you need in a few words", people: "people", swapCost: 1, listDesc: "Cleaner. Homes and offices, own supplies, reliable." },
 ];
 

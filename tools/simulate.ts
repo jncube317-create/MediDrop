@@ -357,8 +357,11 @@ async function main(): Promise<void> {
 
     // ---- "Something else" is a catch-all: an unrelated job must never reach a provider listed there
     await send(PROVIDER, { reply: "menu:sell" });
-    await send(PROVIDER, { reply: "kind:service" });
-    await send(PROVIDER, { reply: "cat:other" });
+    r = await send(PROVIDER, { reply: "kind:service" });
+    check(has(r, PROVIDER, /catpage:1 "➕ More"/) && !has(r, PROVIDER, /cat:borehole/), "11 services: the list shows 9 plus More");
+    r = await send(PROVIDER, { reply: "catpage:1" });
+    check(has(r, PROVIDER, /cat:borehole "Borehole & water"/) && has(r, PROVIDER, /catpage:0 "↩️ Back to start"/), "page 2 has Borehole & water");
+    await send(PROVIDER, { reply: "cat:borehole" });
     await send(PROVIDER, { text: "All Borehole Services Survey Drilling Flushing Borehole solar installation" });
     await send(PROVIDER, { text: "From $1500" });
     await send(PROVIDER, { reply: "photos:skip" });
@@ -370,8 +373,10 @@ async function main(): Promise<void> {
     await sleep(1300);
     r = flush();
     check(!has(r, BUYER2, /Hillside Event Garden\* sent a quote for "Looking for a garden boy"/), "nor an event venue that only shares the word 'garden'");
-    r = await post(BUYER2, { text: "Need a borehole drilled at my plot", kind: "service", cat: "other", when: "week" });
-    check(has(r, PROVIDER, /New job · Something else[\s\S]*borehole drilled/), "a real borehole job still reaches the driller");
+    r = await post(BUYER2, { text: "Need a borehole drilled at my plot", kind: "service", cat: "borehole", when: "week" });
+    check(has(r, PROVIDER, /New job · Borehole & water[\s\S]*borehole drilled/), "a borehole job reaches the driller");
+    r = await post(BUYER2, { text: "Ndoda kuchera chibhorani kumusha", kind: "service", cat: "borehole", when: "week" });
+    check(has(r, PROVIDER, /New job · Borehole & water[\s\S]*chibhorani/) && !has(r, BUYER2, /Which category/), "a Shona borehole search reaches the driller with no category question");
     r = await send(PROVIDER, { reply: joeLead });
     check(has(r, PROVIDER, /Type your price and timing/), "Joe is asked for a quote");
     r = await send(PROVIDER, { text: "$780, paint included, 3 days" });

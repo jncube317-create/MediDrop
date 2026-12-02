@@ -19,18 +19,29 @@ const WORDS: Record<string, string[]> = {
   // services
   carpentry: ["carpenter", "carpentry", "cupboards", "kitchen units", "built in", "built-in", "fitted wardrobe"],
   mechanic: ["mechanic", "car service", "service my car", "car repair", "panel beater", "panel beating", "auto electrician", "car won't start", "brakes", "wheel alignment"],
-  plumbing: ["plumber", "plumbing", "leak", "leaking", "blocked drain", "drain", "toilet", "burst pipe", "geyser repair", "borehole"],
+  plumbing: ["plumber", "plumbing", "leak", "leaking", "blocked drain", "drain", "toilet", "burst pipe", "geyser repair"],
   electrical: ["electrician", "electrical", "wiring", "solar", "solar system", "inverter", "panels", "rewiring", "dstv installation", "cctv"],
   painting: ["painter", "painting", "builder", "builders", "plaster", "plastering", "tiler", "tiling", "bricklayer", "renovation", "renovations", "roofing contractor", "build a house"],
   beauty: ["hair", "braids", "makeup", "make up", "nails", "barber", "salon", "lashes", "wig", "hairdresser", "dreadlocks", "facial", "massage"],
   events: ["venue", "wedding", "decor", "catering", "caterer", "dj", "mc", "party", "event", "tent", "photographer", "videographer", "birthday", "conference room", "chairs hire"],
   printing: ["printing", "print", "banner", "banners", "stickers", "vinyl", "flyers", "branding", "t-shirt printing", "business cards", "signage", "embroidery"],
   moving: ["moving", "movers", "removals", "truck hire", "transport", "delivery", "lorry", "relocate", "move house"],
+  borehole: [
+    "borehole", "boreholes", "bore hole", "bore-hole", "borhole", "bohole", "borehol",
+    "borehole drilling", "drill a borehole", "drill borehole", "water drilling", "drilling",
+    "siting", "borehole siting", "water survey", "geological survey", "hydro survey", "hydrogeological survey",
+    "flushing", "borehole flushing", "deepening", "borehole casing", "borehole pump", "submersible pump",
+    "solar pump", "solar borehole", "borehole repair", "tank stand", "water well", "well digging", "dig a well",
+    // Shona
+    "chibhorani", "bhorani", "chibhorani chemvura", "kuchera chibhorani", "tsime", "kuchera tsime", "pombi yemvura",
+    // Ndebele
+    "ibhorehole", "iborehole", "ibhoreholi", "umthombo", "ukugebha umthombo", "ukumba umthombo", "impompi yamanzi",
+  ],
   other: ["tutor", "tutoring", "lessons", "cleaner", "cleaning", "gardener", "garden", "maid", "nanny", "security guard", "driver", "laundry", "pest control", "fumigation", "web design", "graphic design"],
 };
 
 const REPAIR = /\b(fix|fixing|repair|repairs|repairing|service|servicing|install|installation|installing|maintenance)\b/i;
-const SERVICE_KEYS = new Set(["carpentry", "mechanic", "plumbing", "electrical", "painting", "beauty", "events", "printing", "moving", "other"]);
+const SERVICE_KEYS = new Set(["carpentry", "mechanic", "plumbing", "electrical", "painting", "beauty", "events", "printing", "moving", "borehole", "other"]);
 
 export interface Understood {
   category?: string; // best guess, or undefined if unclear / tied
