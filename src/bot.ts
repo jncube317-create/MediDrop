@@ -55,6 +55,7 @@ import { track } from "./analytics";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
 import { understand, subjectOf, guessCategory } from "./parse";
+import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
 import { readPriceSheet } from "./sheet";
 import type { CarouselCard } from "./limits";
@@ -73,7 +74,7 @@ type Step =
   | "PROF_NAME" | "PROF_ABOUT" | "PROF_PHOTO" | "PROF_CONFIRM"
   | "MENU"
   | "CAT_KIND" | "CAT_PICK"
-  | "FIND_TEXT" | "FIND_BUDGET" | "QUICK_BUDGET" | "SHOP_OFFER" | "FIND_WHEN" | "FIND_DATE" | "FIND_WHERE" | "FIND_CONFIRM"
+  | "FIND_TEXT" | "FIND_BUDGET" | "QUICK_BUDGET" | "SHOP_OFFER" | "SVC_PRICES" | "FIND_WHEN" | "FIND_DATE" | "FIND_WHERE" | "FIND_CONFIRM"
   | "SELL_TITLE" | "SELL_MILEAGE" | "SELL_DESC" | "SELL_COND" | "SELL_PRICE" | "SELL_PHOTOS" | "SELL_COVER" | "SELL_CONFIRM"
   | "QUOTE_TEXT" | "PHARM_DETAILS" | "SUPPORT_MSG" | "STILL_PRICE" | "SHOP_DETAILS" | "SHOP_KIND" | "SHOP_HOURS" | "SHOP_AREA" | "SHOP_PHOTO" | "SHOP_PRICES"
   | "AD_TEXT" | "AD_PHOTO" | "AD_WHERE" | "AD_CONFIRM"
@@ -95,6 +96,7 @@ interface Draft {
   condition?: Condition | null;
   priceCents?: number | null;
   priceText?: string | null;
+  townPrices?: TownPrice[] | null; // services: a price per town, typed in one message
   mileageKm?: number | null;
   photos?: string[];
   nationwide?: boolean;
@@ -190,6 +192,7 @@ interface Listing {
   text: string;
   priceCents: number | null;
   priceText: string | null;
+  townPrices?: TownPrice[] | null; // services: a price per town; customers see their own town's
   condition: Condition | null;
   mileageKm?: number | null; // cars only
   photos: string[];
@@ -455,6 +458,22 @@ function dollars(cents: number): string {
   return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 }
 
+/** "Bulawayo $1,200–1,800 · Gwanda $1,500–2,200". */
+function townPriceLine(prices: TownPrice[]): string {
+  return prices.map((p) => `${cityName(p.city)} ${p.text}`).join(" · ");
+}
+
+/** What a customer in this town sees for a service: their town's price, else the home price with a travel note. */
+function serviceTownPrice(l: Listing, city: string | null): string | null {
+  const own = l.townPrices?.find((p) => p.city === city);
+  if (own) return `In ${cityName(own.city)}: ${own.text}`;
+  if (l.townPrices?.length && city && city !== l.city) {
+    const home = priceForTown(l.townPrices, l.city, l.city);
+    return home ? `${cityName(home.city)} ${home.text} (travel may cost extra)` : l.priceText;
+  }
+  return l.priceText;
+}
+
 function priceLabel(l: Listing): string {
   if (l.priceCents !== null) return dollars(l.priceCents);
   return l.priceText ?? "Ask for price";
@@ -679,6 +698,11 @@ async function conversation(m: Incoming): Promise<void> {
   if (/^shop$/i.test(text)) return askShopDetails(u);
   if (/^(market|marketplace|browse)$/i.test(text)) return showMarket(u, false);
   if (/^prices?$/i.test(text) && u.shop) return askShopPrices(u);
+  if (/^prices?\b/i.test(text) && !u.shop && serviceListingsOf(u.phone).length) {
+    const rest = text.replace(/^prices?\b[:\s]*/i, "").trim();
+    if (!rest) return askTownPrices(u);
+    if (parseTownPrices(rest, CITIES).length) return saveTownPrices(u, rest); // "prices of cement" stays a search
+  }
   // An approved shop pasting several "product price" lines = a price update, wherever they are.
   if (sendsPrices(u) && u.step !== "SHOP_OFFER" && m.kind === "text" && (text.split(/\n/).filter((l) => parsePriceLine(l)).length >= 2 || text.split(/\n/).filter((l) => /=/.test(l)).length >= 2))
     return updateShopPrices(u, text.split(/\n/));
@@ -959,6 +983,10 @@ async function conversation(m: Incoming): Promise<void> {
       }
       return createNeed(u);
     }
+    case "SVC_PRICES": {
+      if (!text) return didntGetThat(u);
+      return saveTownPrices(u, text);
+    }
     case "SHOP_OFFER": {
       if (text.length < 3) return void (await wa.sendText(to, "Please type what you have and the price in one message, e.g. _Samsung A15 128GB, new, $150_."));
       if (await refusedAsBanned(u, text)) return;
@@ -1034,8 +1062,11 @@ async function conversation(m: Incoming): Promise<void> {
         u.draft.priceText = null;
       } else if (id === "price:skip") {
         u.draft.priceText = null;
+        u.draft.townPrices = null;
       } else if (text) {
-        u.draft.priceText = clean(text, 40);
+        const towns = parseTownPrices(text, CITIES);
+        u.draft.townPrices = towns.length ? towns : null;
+        u.draft.priceText = towns.length ? (priceForTown(towns, u.city, u.city) ?? towns[0]!).text : clean(text, 40);
       } else return didntGetThat(u);
       return askPhotos(u);
     }
@@ -2622,8 +2653,45 @@ async function askPrice(u: User): Promise<void> {
   u.step = "SELL_PRICE";
   if (u.draft.kind === "item") return prompt(u, () => wa.sendText(u.phone, "What's your price in US dollars? e.g. *520*"));
   await prompt(u, () =>
-    wa.sendButtons(u.phone, "What's your starting price? e.g. _From $15 call-out_. Or tap Skip.", [{ id: "price:skip", title: "Skip" }]),
+    wa.sendButtons(
+      u.phone,
+      "What do you charge? Type one price, e.g. _From $15 call-out_.\n\nOr a price per town in *one message*, e.g.\n_Bulawayo 1200-1800, Gwanda 1500-2200, Plumtree 1600_\n\nOr tap Skip.",
+      [{ id: "price:skip", title: "Skip" }],
+    ),
   );
+}
+
+function serviceListingsOf(phone: string): Listing[] {
+  return [...listings.values()].filter((l) => l.owner === phone && l.kind === "service" && l.active && !l.sold);
+}
+
+async function askTownPrices(u: User): Promise<void> {
+  u.step = "SVC_PRICES";
+  const now = serviceListingsOf(u.phone).find((l) => l.townPrices?.length);
+  await prompt(u, () =>
+    wa.sendText(
+      u.phone,
+      `💲 Type your prices per town in *one message*, e.g.\n_Bulawayo 1200-1800, Gwanda 1500-2200, Plumtree 1600_${now?.townPrices ? `\n\nNow: ${townPriceLine(now.townPrices)}` : ""}\n\nCustomers only see the price for their own town. Type MENU to cancel.`,
+    ),
+  );
+}
+
+/** One message sets the town prices on all of this provider's live services. */
+async function saveTownPrices(u: User, text: string): Promise<void> {
+  const towns = parseTownPrices(text, CITIES);
+  if (!towns.length) {
+    u.step = "SVC_PRICES";
+    return void (await wa.sendText(u.phone, "I couldn't find a town with a price in that. Try like this:\n_Bulawayo 1200-1800, Gwanda 1500-2200_\n\nType MENU to cancel."));
+  }
+  const mine = serviceListingsOf(u.phone);
+  for (const l of mine) {
+    l.townPrices = towns;
+    l.priceText = (priceForTown(towns, l.city, l.city) ?? towns[0]!).text;
+  }
+  u.step = "MENU";
+  u.reprompt = null;
+  track("town_prices_set", u.phone, { towns: towns.length, listings: mine.length });
+  await anythingElse(u.phone, `✅ Prices saved: ${townPriceLine(towns)}\n\nCustomers see the price for their own town.`);
 }
 
 async function askPhotos(u: User): Promise<void> {
@@ -2668,7 +2736,7 @@ async function sellSummary(u: User): Promise<void> {
   u.step = "SELL_CONFIRM";
   const d = u.draft;
   const isItem = d.kind === "item";
-  const price = isItem ? dollars(d.priceCents ?? 0) : d.priceText ?? "No price shown";
+  const price = isItem ? dollars(d.priceCents ?? 0) : d.townPrices?.length ? townPriceLine(d.townPrices) : d.priceText ?? "No price shown";
   const score = profileScore({ photos: d.photos?.length ?? 0, text: d.text ?? "", hasPrice: isItem || Boolean(d.priceText), verified: u.verified });
   await prompt(u, () =>
     wa.sendButtons(
@@ -2700,6 +2768,7 @@ async function createListing(u: User): Promise<void> {
     text: d.text ?? "",
     priceCents: cat.kind === "item" ? d.priceCents ?? null : null,
     priceText: cat.kind === "service" ? d.priceText ?? null : null,
+    townPrices: cat.kind === "service" ? d.townPrices ?? null : null,
     condition: d.condition ?? null,
     mileageKm: d.mileageKm ?? null,
     photos: d.photos ?? [],
@@ -2721,7 +2790,7 @@ async function createListing(u: User): Promise<void> {
   track("listing_created", u.phone, { category: l.category, kind: l.kind, condition: l.condition, photos: l.photos.length, nationwide: l.nationwide });
   await wa.sendText(
     u.phone,
-    `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`,
+    `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.${l.townPrices?.length ? `\n\n💵 ${townPriceLine(l.townPrices)}\nCustomers see the price for their own town. To change it, type *PRICES* and your new prices.` : ""}\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`,
   );
 
   // Open posts from before this listing existed.
@@ -2916,7 +2985,7 @@ async function introduceProvider(lead: Lead, again = false): Promise<void> {
   if (!l || !need) return;
   await wa.sendButtons(
     lead.customer,
-    `🙋 *${nameOf(l.owner)}* ${again ? "" : "sent a quote "}for "${fit(need.text, 50)}"\n\n💵 *${lead.quote ?? "No price yet: ask when you chat"}*\n${badges(l)}\n🏷️ ${catName(l.category)}${l.priceText ? ` · ${l.priceText}` : ""}\n"${fit(l.text, 150)}"\n\nSwap numbers? Uses ${credits(lead.cost)} (you have ${ledger.balance(lead.customer)}).`,
+    `🙋 *${nameOf(l.owner)}* ${again ? "" : "sent a quote "}for "${fit(need.text, 50)}"\n\n💵 *${lead.quote ?? "No price yet: ask when you chat"}*\n${badges(l)}\n🏷️ ${catName(l.category)}${serviceTownPrice(l, need.city) ? ` · ${serviceTownPrice(l, need.city)}` : ""}\n"${fit(l.text, 150)}"\n\nSwap numbers? Uses ${credits(lead.cost)} (you have ${ledger.balance(lead.customer)}).`,
     [
       { id: `conn:yes:${lead.id}`, title: "Swap numbers" },
       { id: `conn:no:${lead.id}`, title: "No thanks" },

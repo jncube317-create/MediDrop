@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { type Product, applyPrices, livePrices, matchScore, parsePriceLine, searchProducts, productCategory, ageLabel } from "../src/catalog";
 import { readPriceSheet } from "../src/sheet";
+import { parseTownPrices, priceForTown } from "../src/townprice";
+import { CITIES as TOWNS } from "../src/data";
 
 const DAY = 24 * 3600_000;
 const mk = (id: string, name: string, category = "groceries"): Product => ({ id, name, category, photo: null, prices: {}, createdAt: 0 });
@@ -104,4 +106,33 @@ test("seller rating belongs to the profile: adds up across all their listings", 
   assert.ok(Math.abs(st.avg - 14 / 3) < 1e-9);
   assert.equal(level(st.jobs, st.avg), "Silver");
   assert.deepEqual(sellerStats("nobody", all), { ratingSum: 0, ratingCount: 0, jobs: 0, avg: 0 });
+});
+
+// ---------------------------------------------------------------- service prices per town
+
+
+test("town prices: one message, ranges, from-prices, thousands and k", () => {
+  assert.deepEqual(parseTownPrices("Bulawayo 1200-1800, Gwanda 1500-2200, Plumtree 1600", TOWNS), [
+    { city: "byo", text: "$1,200–1,800" },
+    { city: "gwanda", text: "$1,500–2,200" },
+    { city: "plumtree", text: "$1,600" },
+  ]);
+  assert.deepEqual(parseTownPrices("Bulawayo $1,200 - $1,800\nGwanda from $1,500", TOWNS), [
+    { city: "byo", text: "$1,200–1,800" },
+    { city: "gwanda", text: "From $1,500" },
+  ]);
+  assert.deepEqual(parseTownPrices("Gwanda: 1.5k-2k; Beitbridge 2500 to 3000", TOWNS), [
+    { city: "gwanda", text: "$1,500–2,000" },
+    { city: "beitbridge", text: "$2,500–3,000" },
+  ]);
+  assert.deepEqual(parseTownPrices("Victoria Falls 900", TOWNS), [{ city: "vicfalls", text: "$900" }], "two-word towns");
+  assert.deepEqual(parseTownPrices("From $15 call-out", TOWNS), [], "no town named: an ordinary single price");
+  assert.deepEqual(parseTownPrices("Gwanda ask me", TOWNS), [], "a town with no price is dropped");
+});
+
+test("town prices: a customer sees their own town, else the provider's home town", () => {
+  const p = [{ city: "byo", text: "$1,200–1,800" }, { city: "gwanda", text: "$1,500–2,200" }];
+  assert.equal(priceForTown(p, "gwanda", "byo")?.text, "$1,500–2,200");
+  assert.equal(priceForTown(p, "hwange", "byo")?.text, "$1,200–1,800");
+  assert.equal(priceForTown(null, "gwanda", "byo"), null);
 });
