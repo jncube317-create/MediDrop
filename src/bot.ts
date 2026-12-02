@@ -311,7 +311,7 @@ let msgMonth = "";
 let msgCount = 0;
 let tplCount = 0;
 let msgWarned = 0; // last warning level sent to the admin this month (800, 1000)
-const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned });
+const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned, tplMode });
 const maxNum = (ids: Iterable<string>) => Math.max(0, ...[...ids].map((id) => Number(id.replace(/\D/g, "")) || 0));
 
 /** Loads saved data (if Supabase is set), then adds the demo samples. Call once before serving. */
@@ -341,6 +341,7 @@ export async function initState(): Promise<void> {
     msgCount = saved.msgCount ?? 0;
     tplCount = saved.tplCount ?? 0;
     msgWarned = saved.msgWarned ?? 0;
+    tplMode = saved.tplMode ?? "off";
     tidyShopData();
     recategoriseListings();
     withdrawUnrelatedLeads();
@@ -568,7 +569,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -1514,16 +1515,47 @@ function inWindow(phone: string): boolean {
 }
 
 /** Free-form message to someone outside the window: keep it, and send the approved template (at most once a day). */
+/**
+ * Paid "update waiting" template (Meta charges for it): ON = any held update, IMPORTANT = only updates where
+ * someone is waiting on them (a buyer interested, a seller accepted, a quote, a shop reply), OFF = never.
+ * Whenever the template isn't sent, the admin gets a free nudge link instead (ADMIN can message them from
+ * Scoutly's second number; their "Hi" opens the 24 hours and the bot delivers the update for free).
+ */
+type TemplateMode = "on" | "important" | "off";
+let tplMode: TemplateMode = "off"; // Zolile, 2 Dec: no paid templates until Scoutly earns; admin nudges instead
+const IMPORTANT_UPDATE = /is interested|sent a quote|replied to|accepted|swap numbers|numbers swapped|here's their number|got your shop's number|payment|credits added|wants to swap/i;
+
+function heldText(payload: Record<string, unknown>): string {
+  const p = payload as { text?: { body?: string }; interactive?: { body?: { text?: string } }; image?: { caption?: string } };
+  return p.text?.body ?? p.interactive?.body?.text ?? p.image?.caption ?? "";
+}
+
 function holdIfAway(to: string, payload: Record<string, unknown>): boolean {
   if (inWindow(to)) return false;
   const u = users.get(to)!;
   u.held = [...(u.held ?? []), { payload, at: Date.now() }].slice(-HELD_MAX);
-  if (!u.heldTemplateAt || Date.now() - u.heldTemplateAt > 20 * 3600_000) {
-    u.heldTemplateAt = Date.now();
-    track("update_template_sent", to, {});
+  if (u.heldTemplateAt && Date.now() - u.heldTemplateAt <= 20 * 3600_000) return true; // one nudge a day at most
+  const important = IMPORTANT_UPDATE.test(heldText(payload));
+  u.heldTemplateAt = Date.now();
+  if (tplMode === "on" || (tplMode === "important" && important)) {
+    track("update_template_sent", to, { important });
     void wa.sendUpdateTemplate(to, fit(u.profile?.name ?? u.name ?? "there", 30));
+  } else {
+    track("update_nudge_admin", to, { important });
+    void nudgeAdmin(u, heldText(payload));
   }
   return true;
+}
+
+/** Free fallback: tell the admin who has an update waiting, with a ready-to-send WhatsApp link. */
+async function nudgeAdmin(u: User, what: string): Promise<void> {
+  if (!env.ADMIN_PHONE || u.phone === env.ADMIN_PHONE) return;
+  const first = (u.profile?.name ?? u.name ?? "there").split(" ")[0];
+  const note = `Hi ${first} 👋 You have an update waiting on Scoutly. Tap to see it: wa.me/${env.BOT_PHONE}?text=Hi`;
+  await tell(
+    env.ADMIN_PHONE,
+    `📬 *${nameOf(u.phone)}* (${prettyPhone(u.phone)}) has an update waiting but is outside the 24 hours, so the bot can't send it for free.\n\nUpdate: "${fit(what.replace(/\s+/g, " "), 120)}"\n\nTap this link and press send. It goes from your own WhatsApp, so it's free:\nwa.me/${u.phone}?text=${encodeURIComponent(note)}\n\nWhen they reply Hi, the bot delivers the update for free. (Templates: ${tplMode.toUpperCase()}. Change with TEMPLATES ON / IMPORTANT / OFF.)`,
+  );
 }
 
 /** Meta said a message failed because the 24-hour window had closed: hold it the same way. */
@@ -3735,6 +3767,14 @@ async function adminCommand(to: string, text: string): Promise<void> {
       track(banning ? "user_banned" : "user_unbanned", phone, {});
       return void (await wa.sendText(to, banning ? `🚫 ${nameOf(phone)} (${prettyPhone(phone)}) is banned. ${n} listing${n === 1 ? "" : "s"} hidden. UNBAN ${arg1} to undo.` : `✅ ${nameOf(phone)} is unbanned. ${n} listing${n === 1 ? "" : "s"} back on.`));
     }
+    case "templates": {
+      const mode = arg1.toLowerCase();
+      if (mode !== "on" && mode !== "off" && mode !== "important")
+        return void (await wa.sendText(to, `Templates are *${tplMode.toUpperCase()}*.\n\nTEMPLATES ON: send the paid "update waiting" message for any update.\nTEMPLATES IMPORTANT: only when someone is waiting on them (interest, quotes, swaps).\nTEMPLATES OFF: never; you get a free nudge link instead.`));
+      tplMode = mode;
+      track("template_mode", to, { mode });
+      return void (await wa.sendText(to, `✅ Templates: *${mode.toUpperCase()}*.${mode === "on" ? "" : " When the paid message isn't sent, you'll get a free nudge link to message them yourself."}`));
+    }
     case "pause":
     case "resume": {
       const l = listings.get(arg1.toUpperCase());
@@ -3823,7 +3863,7 @@ async function sendStats(to: string): Promise<void> {
   const topText = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${catName(k)} (${v})`).join(", ");
   await wa.sendText(
     to,
-    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
+    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · TEMPLATES OFF · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
   );
 }
 

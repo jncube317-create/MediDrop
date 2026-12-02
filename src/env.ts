@@ -32,6 +32,8 @@ export const env = {
   ADMIN_PHONE: digitsOnly(optional("ADMIN_PHONE") || optional("STAFF_PHONE")),
   // Where "Talk to a person" requests go. Empty = the admin phone (until a support number is chosen).
   SUPPORT_PHONE: digitsOnly(optional("SUPPORT_PHONE") || optional("ADMIN_PHONE") || optional("STAFF_PHONE")),
+  // The bot's own WhatsApp number, for wa.me links people tap to message Scoutly (not secret).
+  BOT_PHONE: digitsOnly(optional("BOT_PHONE") || "263720098090"),
   PUBLIC_URL: optional("PUBLIC_URL") || (railwayDomain ? `https://${railwayDomain}` : ""),
   // Sample listings, providers and ads so a one-phone demo works. Set false for real use.
   // Demo listings and ads are OFF unless SAMPLE_PROVIDERS=true (only the test simulator turns them on).

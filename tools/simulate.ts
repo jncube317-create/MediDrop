@@ -748,16 +748,37 @@ async function main(): Promise<void> {
     check(has(r, CUSTOMER, /Welcome to \*Scoutly Marketplace\*/), "typing MARKET opens the marketplace");
     await send(CUSTOMER, { text: "MENU" });
 
-    // ---- 24-hour window: a message Meta couldn't deliver is held; the template brings them back
-    {
-      r = await send(PROVIDER, { text: "MENU" });
-      const last = r.filter((m) => m.to === PROVIDER).pop()!;
+    // ---- 24-hour window: a message Meta couldn't deliver is held. Templates OFF (default): admin gets a free nudge link.
+    const failLast = async (): Promise<void> => {
+      const rr = await send(PROVIDER, { text: "MENU" });
+      const last = rr.filter((m) => m.to === PROVIDER).pop()!;
       await fetch(`http://localhost:${BOT_PORT}/webhook`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ entry: [{ changes: [{ value: { statuses: [{ id: last.id, status: "failed", recipient_id: PROVIDER, errors: [{ code: 131047 }] }] } }] }] }),
       });
       await sleep(400);
+    };
+    {
+      r = await send(ADMIN, { text: "TEMPLATES" });
+      check(has(r, ADMIN, /Templates are \*OFF\*/), "templates start OFF (no paid messages until Scoutly earns)");
+      await failLast();
+      r = flush();
+      check(!has(r, PROVIDER, /\[template/) && has(r, ADMIN, new RegExp(`has an update waiting[\\s\\S]*wa\\.me/${PROVIDER}\\?text=Hi%20`)), "templates OFF: no paid template; admin gets a ready-to-send nudge link");
+      r = await send(PROVIDER, { text: "Hi" });
+      check(has(r, PROVIDER, /While you were away\* \(1 update\)/), "when they say Hi, the held update arrives for free");
+      r = await send(ADMIN, { text: "TEMPLATES IMPORTANT" });
+      check(has(r, ADMIN, /Templates: \*IMPORTANT\*/), "admin can set templates to IMPORTANT");
+      await failLast();
+      r = flush();
+      check(!has(r, PROVIDER, /\[template/) && has(r, ADMIN, /has an update waiting/), "templates IMPORTANT: a menu-type update still only nudges the admin");
+      await send(PROVIDER, { text: "Hi" });
+      r = await send(ADMIN, { text: "TEMPLATES ON" });
+      check(has(r, ADMIN, /Templates: \*ON\*/), "admin can turn templates ON");
+    }
+    // ---- Templates ON: the template brings them back
+    {
+      await failLast();
       r = flush();
       check(has(r, PROVIDER, /\[template scoutly_update_waiting\] Joe/) && has(r, PROVIDER, /held:show "Show me"/), "undelivered message (24h window closed) → the 'update waiting' template");
       r = await send(CUSTOMER, { reply: "menu:market" });
@@ -767,6 +788,7 @@ async function main(): Promise<void> {
       r = await send(PROVIDER, { reply: "held:show" });
       check(has(r, PROVIDER, /all caught up/), "tapping Show me again: all caught up");
       await send(CUSTOMER, { text: "MENU" });
+      await send(ADMIN, { text: "TEMPLATES OFF" });
     }
 
     // ---- sign-up: "I own a shop" goes straight into the shop application
@@ -834,7 +856,7 @@ async function main(): Promise<void> {
       check(has(r, PROVIDER, /is live again/), "RESUME brings it back");
     }
     r = await send(ADMIN, { text: "STATS" });
-    check(has(r, ADMIN, /WhatsApp messages this month: \d+ \/ 1,000 free · templates: 1/), "STATS shows messages used this month");
+    check(has(r, ADMIN, /WhatsApp messages this month: \d+ \/ 1,000 free · templates: \d+/), "STATS shows messages used this month");
     await send(ADMIN, { text: "MENU" });
 
     // ---- How it works explains credits and number-sharing consent
