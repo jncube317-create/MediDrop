@@ -136,3 +136,14 @@ test("town prices: a customer sees their own town, else the provider's home town
   assert.equal(priceForTown(p, "hwange", "byo")?.text, "$1,200–1,800");
   assert.equal(priceForTown(null, "gwanda", "byo"), null);
 });
+
+test("town prices: a full price list per town keeps every price (Hidliza's real message, 2 Dec)", () => {
+  const t = "Bulawayo Borehole survey $100 -$140 40m drilling $800 Extra metres $23\\m Fullcasing $10\\m Gwanda Borehole survey $150-$180 40m drilling $850 Extra metres $25\\m Fullcasing $10\\m Plumtree Borehole survey $150 -$180 40m drilling $850 Extra metres $25\\m Fullcasing $10\\m";
+  assert.deepEqual(parseTownPrices(t, TOWNS), [
+    { city: "byo", text: "Borehole survey $100–140 · 40m drilling $800 · Extra metres $23/m · Fullcasing $10/m" },
+    { city: "gwanda", text: "Borehole survey $150–180 · 40m drilling $850 · Extra metres $25/m · Fullcasing $10/m" },
+    { city: "plumtree", text: "Borehole survey $150–180 · 40m drilling $850 · Extra metres $25/m · Fullcasing $10/m" },
+  ]);
+  // a single range with two $ signs is still one price, not a list
+  assert.deepEqual(parseTownPrices("Gwanda $1,500-$2,200", TOWNS), [{ city: "gwanda", text: "$1,500–2,200" }]);
+});

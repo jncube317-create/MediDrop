@@ -408,6 +408,11 @@ async function main(): Promise<void> {
     check(has(r, PROVIDER, /Type your prices per town[\s\S]*Now: Bulawayo \$1,300–1,900/), "PRICES alone shows the current prices and asks for new ones");
     r = await send(PROVIDER, { text: "cheap please" });
     check(has(r, PROVIDER, /couldn't find a town with a price/), "a line with no town is refused kindly");
+    r = await send(ADMIN, { text: "PRICES 0782222222 Bulawayo Borehole survey $100 -$140 40m drilling $800 Extra metres $23\\m Gwanda Borehole survey $150-$180 40m drilling $850" });
+    check(has(r, ADMIN, /Saved for [\s\S]*📍 \*Bulawayo:\* Borehole survey \$100–140 · 40m drilling \$800 · Extra metres \$23\/m[\s\S]*📍 \*Gwanda:\* Borehole survey \$150–180 · 40m drilling \$850/) && has(r, PROVIDER, /Your prices are on Scoutly now/), "admin PRICES saves a provider's full price list per town, and tells them");
+    r = await send(ADMIN, { text: "PRICES 0782222222" });
+    check(has(r, ADMIN, /Use: PRICES 0771234567/), "admin PRICES with no prices explains how");
+    await send(ADMIN, { text: "PRICES 0782222222 Bulawayo 1300-1900, Gwanda 1600-2300, Plumtree 1700" });
     await send(PROVIDER, { text: "MENU" });
     r = await send(PROVIDER, { reply: joeLead });
     check(has(r, PROVIDER, /Type your price and timing/), "Joe is asked for a quote");

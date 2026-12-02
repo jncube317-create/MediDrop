@@ -462,6 +462,7 @@ function dollars(cents: number): string {
 
 /** "Bulawayo $1,200–1,800 · Gwanda $1,500–2,200". */
 function townPriceLine(prices: TownPrice[]): string {
+  if (prices.some((p) => p.text.includes(" · "))) return prices.map((p) => `\n📍 *${cityName(p.city)}:* ${p.text}`).join(""); // full price lists: one town per line
   return prices.map((p) => `${cityName(p.city)} ${p.text}`).join(" · ");
 }
 
@@ -569,7 +570,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|templates\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -2759,6 +2760,16 @@ async function askTownPrices(u: User): Promise<void> {
   );
 }
 
+/** Sets the town prices on all of a provider's live services. Returns how many listings changed. */
+function applyTownPrices(phone: string, towns: TownPrice[]): number {
+  const mine = serviceListingsOf(phone);
+  for (const l of mine) {
+    l.townPrices = towns;
+    l.priceText = (priceForTown(towns, l.city, l.city) ?? towns[0]!).text;
+  }
+  return mine.length;
+}
+
 /** One message sets the town prices on all of this provider's live services. */
 async function saveTownPrices(u: User, text: string): Promise<void> {
   const towns = parseTownPrices(text, CITIES);
@@ -2766,15 +2777,11 @@ async function saveTownPrices(u: User, text: string): Promise<void> {
     u.step = "SVC_PRICES";
     return void (await wa.sendText(u.phone, "I couldn't find a town with a price in that. Try like this:\n_Bulawayo 1200-1800, Gwanda 1500-2200_\n\nType MENU to cancel."));
   }
-  const mine = serviceListingsOf(u.phone);
-  for (const l of mine) {
-    l.townPrices = towns;
-    l.priceText = (priceForTown(towns, l.city, l.city) ?? towns[0]!).text;
-  }
+  const count = applyTownPrices(u.phone, towns);
   u.step = "MENU";
   u.reprompt = null;
-  track("town_prices_set", u.phone, { towns: towns.length, listings: mine.length });
-  await anythingElse(u.phone, `✅ Prices saved: ${townPriceLine(towns)}\n\nCustomers see the price for their own town.`);
+  track("town_prices_set", u.phone, { towns: towns.length, listings: count });
+  await anythingElse(u.phone, `✅ Prices saved:${townPriceLine(towns).startsWith("\n") ? "" : " "}${townPriceLine(towns)}\n\nCustomers see the price for their own town.`);
 }
 
 async function askPhotos(u: User): Promise<void> {
@@ -3739,6 +3746,19 @@ async function adminCommand(to: string, text: string): Promise<void> {
       track("support_replied", phone, {});
       return void (await wa.sendText(to, `✅ Sent to ${nameOf(phone)} (${prettyPhone(phone)}).`));
     }
+    case "prices": {
+      // PRICES 0773239991 Bulawayo survey $100-$140 40m drilling $800 … : saves a provider's town prices for them
+      const phone = toIntl(arg1);
+      const list = text.trim().replace(/^prices?\s+\S+\s*/i, "").trim();
+      const towns = list ? parseTownPrices(list, CITIES) : [];
+      if (!phone || !users.get(phone) || !towns.length)
+        return void (await wa.sendText(to, "Use: PRICES 0771234567 then their prices with town names, e.g.\nPRICES 0771234567 Bulawayo survey $100-140 drilling $800, Gwanda survey $150-180 drilling $850"));
+      const n = applyTownPrices(phone, towns);
+      if (!n) return void (await wa.sendText(to, `${nameOf(phone)} has no live service listing, so there's nothing to put prices on.`));
+      track("town_prices_set", phone, { towns: towns.length, listings: n, byAdmin: true });
+      await tell(phone, `💵 *Your prices are on Scoutly now:*${townPriceLine(towns).startsWith("\n") ? "" : " "}${townPriceLine(towns)}\n\nCustomers only see the price for their own town. To change them, type *PRICES* and your new prices.`);
+      return void (await wa.sendText(to, `✅ Saved for ${nameOf(phone)} (${n} listing${n === 1 ? "" : "s"}):${townPriceLine(towns).startsWith("\n") ? "" : " "}${townPriceLine(towns)}`));
+    }
     case "ban":
     case "unban": {
       const phone = toIntl(arg1);
@@ -3863,7 +3883,7 @@ async function sendStats(to: string): Promise<void> {
   const topText = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${catName(k)} (${v})`).join(", ");
   await wa.sendText(
     to,
-    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · TEMPLATES OFF · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
+    `📊 *${env.APP_NAME} today*\n👥 People: ${[...users.keys()].filter((p) => !isSample(p)).length}\n🔎 Posts: ${needs.size} (${[...needs.values()].filter((n) => n.status === "OPEN").length} open)\n🔥 Top searches: ${topText || "none yet"}\n❓ Didn't understand: ${[...needs.values()].filter((n) => n.understood === false).slice(-6).map((n) => `"${fit(n.text, 30)}" → ${catName(n.category)}`).join(", ") || "none"}\n🏷️ Real listings: ${real.filter((l) => l.active && !l.sold).length} live, ${real.filter((l) => l.sold).length} sold\n📬 Leads: ${all.length} · 🙋 Waiting: ${count("OFFERED") + count("INTERESTED")} · 🤝 Swapped: ${count("CONNECTED")}\n📣 Ads: ${[...ads.values()].filter((a) => a.status === "LIVE").length} live, ${[...ads.values()].filter((a) => a.status === "PENDING").length} waiting, ${[...ads.values()].reduce((s, a) => s + a.taps, 0)} taps\n💳 Credits sold: ${paid.reduce((s, p) => s + p.credits, 0)} (${formatUsd(paid.reduce((s, p) => s + p.cents, 0))})\n📨 WhatsApp messages this month: ${msgMonth === new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 7) ? msgCount : 0} / 1,000 free · templates: ${tplCount}\n🛒 Products: ${products.size} (${[...products.values()].filter((p) => !p.photo).length} without a photo) · 🏪 Shops: ${[...users.values()].filter((x) => x.shop).length}\n\nAdmin commands: STATS · TEMPLATES OFF · PRICES 0771234567 Bulawayo $100 · LOOKUP N-1001 · GRANT 0771234567 5 · VERIFY 0771234567 · ADS · PHARMACY 0771234567 · SHOP 0771234567 · PRODUCTS · ADD Mazoe orange crush 2L · BAN 0771234567 · PAUSE O-512\n(\"Didn't understand\" shows words to add to the search list.)`,
   );
 }
 

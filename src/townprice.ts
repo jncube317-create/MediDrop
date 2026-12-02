@@ -35,6 +35,26 @@ function priceIn(segment: string): string | null {
 }
 
 /**
+ * A town with a full price list ("Borehole survey $100 -$140 40m drilling $800 Extra metres $23\\m") keeps all of it,
+ * tidied: "Borehole survey $100–140 · 40m drilling $800 · Extra metres $23/m". Nothing is dropped.
+ */
+function priceList(segment: string): string {
+  let s = joinThousands(segment)
+    .replace(/\\/g, "/")
+    .replace(/\s*\/\s*m\b/gi, "/m")
+    .replace(/\$\s*(\d+(?:\.\d{1,2})?)\s*(?:-|–|—|to)\s*\$?\s*(\d+(?:\.\d{1,2})?)/gi, "$$$1–$2")
+    .replace(/\$\s+(\d)/g, "$$$1")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;:.\-–]+|[\s,;:\-–]+$/g, "");
+  s = s.replace(/(\$\d[\d.]*(?:–\d[\d.]*)?(?:k)?(?:\/m)?)[\s,;]+(?=[^\s$–\-·])/gi, "$1 · ");
+  s = s.charAt(0).toUpperCase() + s.slice(1);
+  return s.length > 200 ? `${s.slice(0, 199).trimEnd()}…` : s;
+}
+
+/** More than one $ amount in a town's part = a price list, not one price. */
+const isPriceList = (segment: string) => (segment.match(/\$\s*\d/g) ?? []).length >= 2 && !/^\s*\$?\s*\d[\d.,]*\s*k?\s*(?:-|–|—|to)\s*\$?\s*\d[\d.,]*\s*k?\s*[,;.]?\s*$/i.test(segment);
+
+/**
  * Reads town prices from one message. Empty when no town is named (then it's an ordinary single price).
  * Each town takes the price written after its name, up to the next town. Towns without a price are dropped.
  */
@@ -52,7 +72,7 @@ export function parseTownPrices(input: string, towns: Town[]): TownPrice[] {
   hits.forEach((h, i) => {
     if (out.some((o) => o.city === h.key)) return;
     const segment = text.slice(h.end, hits[i + 1]?.at ?? text.length);
-    const price = priceIn(segment);
+    const price = isPriceList(segment) ? priceList(segment) : priceIn(segment);
     if (price) out.push({ city: h.key, text: price });
   });
   return out;
