@@ -48,7 +48,7 @@ const WORDS: Record<string, string[]> = {
     // Shona
     "chibhorani", "bhorani", "chibhorani chemvura", "kuchera chibhorani", "tsime", "kuchera tsime", "pombi yemvura",
     // Ndebele
-    "ibhorehole", "iborehole", "ibhoreholi", "umthombo", "ukugebha umthombo", "ukumba umthombo", "impompi yamanzi",
+    "ibhorehole", "iborehole", "ibhoreholi", "umthombo", "ukugebha umthombo", "ukugebha umgodi", "gebha umgodi", "ukugebhelwa umgodi", "umgodi wamanzi", // Zolile, 3 Dec: "ukugebha umgodi" = borehole (not a mine) "ukumba umthombo", "impompi yamanzi",
   ],
   other: ["tutor", "tutoring", "lessons", "cleaner", "cleaning", "gardener", "garden", "maid", "nanny", "security guard", "driver", "laundry", "pest control", "fumigation", "web design", "graphic design"],
 };

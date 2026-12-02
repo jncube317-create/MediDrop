@@ -55,6 +55,7 @@ function systemPrompt(categories: AiCategory[], towns: AiTown[], facts: string):
     "For find, offer and vague, pick the best category key from the list, or none if nothing fits. Use 'other' only for a real request that fits nothing else.",
     "item: what they want or offer, in plain English, at most 6 words (e.g. 'second-hand fridge', 'borehole drilling'), or empty.",
     "Context decides the category, not single words: 'my geyser is leaking' is plumbing, 'mbheda' is a bed (furniture), 'foni' is a phone.",
+    "'ukugebha umgodi' (Ndebele: digging a hole for water) always means borehole drilling, not mining.",
     "budget_usd: a budget or price they gave, as a number in US dollars (e.g. '$150', 'madhora 150', '150 bucks'), or 0 if none.",
     "town: the key of a town they named, or none. when: today, week (this week / soon), or flexible.",
     "reply: ONLY for question, greeting, vague and unclear. A short, friendly reply (at most 2 sentences) in the same language and style the person wrote in (English, Shona, Ndebele or a mix).",

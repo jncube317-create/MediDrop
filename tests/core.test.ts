@@ -457,3 +457,7 @@ test("catering & hire: hiring for an event goes to Events, catering & hire; buyi
   for (const t of ["plates for hire", "hire plates and chairs for a wedding", "tent hire this Saturday", "catering services for 80 guests"]) assert.equal(guessCategory(t), "events", t);
   for (const t of ["I'm looking for plates", "dinner set for my kitchen", "pots and cups"]) assert.equal(guessCategory(t), "furniture", t);
 });
+
+test("'ukugebha umgodi' goes to borehole drillers (Zolile, 3 Dec)", () => {
+  for (const t of ["ukugebha umgodi", "ngifuna ukugebha umgodi eGwanda", "sidinga umuntu wokugebha umgodi wamanzi"]) assert.equal(guessCategory(t), "borehole", t);
+});
