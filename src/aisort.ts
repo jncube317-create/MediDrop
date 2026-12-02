@@ -12,6 +12,7 @@ export interface AiRead {
   city: string | null; // a town key they named
   when: AiWhen | null;
   reply: string | null; // a short answer in their language (questions, greetings, vague, unclear only)
+  about: string | null; // offers only: a suggested one-line profile description, from what they said
 }
 
 export const INTENTS: AiIntent[] = ["find", "offer", "question", "greeting", "vague", "unclear"];
@@ -33,5 +34,10 @@ export function cleanRead(input: Record<string, unknown>, keys: string[], townKe
     const unsafe = /https?:|www\.|wa\.me|@\w+\.|\d{6,}/i.test(r.replace(/[\s-]/g, ""));
     if (r && r.length <= 400 && !unsafe) reply = r;
   }
-  return { intent, category, item, budgetCents, city, when, reply };
+  let about: string | null = null;
+  if (intent === "offer" && typeof input.about === "string") {
+    const a = input.about.replace(/\s+/g, " ").trim();
+    if (a.length >= 15 && a.length <= 160 && !/https?:|www\.|wa\.me|@\w+\.|\d{6,}/i.test(a.replace(/[\s-]/g, ""))) about = a;
+  }
+  return { intent, category, item, budgetCents, city, when, reply, about };
 }

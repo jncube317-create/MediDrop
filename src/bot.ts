@@ -71,7 +71,7 @@ export type Incoming =
 type Mode = "find" | "sell" | "ad";
 
 type Step =
-  | "OFFER_CHECK"
+  | "OFFER_CHECK" | "OFFER_CAT"
   | "ASK_CONSENT" | "ASK_NAME" | "ASK_CITY" | "ASK_ROLE"
   | "PROF_NAME" | "PROF_ABOUT" | "PROF_PHOTO" | "PROF_CONFIRM"
   | "MENU"
@@ -119,6 +119,7 @@ interface Profile {
 
 interface User {
   aiReplies?: { day: string; n: number }; // AI answers today (capped per person)
+  offerHint?: { category: string | null; about: string | null; text: string; at: number }; // from "I do catering": Haiku's category and profile line, used once while they list
   phone: string;
   name: string | null;
   profile: Profile | null;
@@ -828,6 +829,7 @@ async function conversation(m: Incoming): Promise<void> {
     }
     if (!said) return showMenu(u, "Type what you're looking for.");
     u.draft = {};
+    u.offerHint = undefined;
     return quickFind(u, said, { skipChecks: true });
   }
   if (id === "adnew") return askKind(u, "ad");
@@ -936,6 +938,12 @@ async function conversation(m: Incoming): Promise<void> {
       return askProfileAbout(u);
     }
     case "PROF_ABOUT": {
+      const suggest = freshOfferHint(u)?.about;
+      if (id === "prof:aboutai" && suggest) {
+        track("ai_about_used", u.phone, {});
+        u.draft.profile = { ...u.draft.profile, about: suggest };
+        return askProfilePhoto(u);
+      }
       if (text.length < 15) return void (await wa.sendText(to, "Please write a bit more (at least one full sentence), so buyers know what you do."));
       if (await refusedAsBanned(u, text)) return;
       u.draft.profile = { ...u.draft.profile, about: clean(text, 200) };
@@ -975,6 +983,18 @@ async function conversation(m: Incoming): Promise<void> {
     }
 
     // ---- find
+    case "OFFER_CAT": {
+      if (id === "offcat:yes" && u.draft.category) {
+        track("offer_category_confirmed", u.phone, { category: u.draft.category });
+        return u.draft.kind === "item" ? askSellTitle(u) : askSellDesc(u);
+      }
+      if (id === "offcat:change") {
+        if (u.offerHint) u.offerHint.category = null;
+        u.draft = {};
+        return askKind(u, "sell");
+      }
+      return didntGetThat(u);
+    }
     case "OFFER_CHECK": {
       // Typed instead of tapping: treat it as a fresh message.
       if (text.length >= 3) {
@@ -1071,7 +1091,9 @@ async function conversation(m: Incoming): Promise<void> {
       return askSellDesc(u);
     }
     case "SELL_DESC": {
-      if (id === "desc:skip" && u.draft.kind === "item") u.draft.text = "";
+      const suggest = freshOfferHint(u)?.about;
+      if (id === "desc:ai" && suggest) u.draft.text = clean(suggest, 300);
+      else if (id === "desc:skip" && u.draft.kind === "item") u.draft.text = "";
       else if (text.length >= 4) {
         if (await refusedAsBanned(u, text)) return;
         u.draft.text = clean(text, 300);
@@ -1309,6 +1331,11 @@ async function startProfile(u: User, intro: string, next: Draft["next"] = "menu"
 
 async function askProfileAbout(u: User): Promise<void> {
   u.step = "PROF_ABOUT";
+  const suggest = freshOfferHint(u)?.about;
+  if (suggest)
+    return prompt(u, () =>
+      wa.sendButtons(u.phone, `*Step 2 of 3:* Tell people about yourself in one or two sentences.\n\nFrom what you told us, how about:\n_${suggest}_\n\nTap *Use this*, or type your own.`, [{ id: "prof:aboutai", title: "✅ Use this" }]),
+    );
   await prompt(u, () =>
     wa.sendText(
       u.phone,
@@ -2260,9 +2287,10 @@ const NOT_A_REQUEST = /^(?:photo|picture|pic|image|main menu|menu|stats?|statd|t
 /** "Groceries" alone is too broad to match anything. */
 const TOO_VAGUE = /^(?:groceries|grocery|grocerys|food|shopping|stuff|things|items?|something|anything|products?|goods)$/i;
 
-async function askOffer(u: User, text: string): Promise<void> {
+async function askOffer(u: User, text: string, hint?: { category: string | null; about: string | null }): Promise<void> {
   u.step = "OFFER_CHECK";
   u.draft = { mode: "find", text };
+  u.offerHint = { category: hint?.category ?? null, about: hint?.about ?? null, text, at: Date.now() };
   track("offer_check", u.phone, {});
   await prompt(u, () =>
     wa.sendButtons(
@@ -2365,7 +2393,7 @@ async function quickFind(u: User, raw: string, opts: { skipChecks?: boolean } = 
     case "greeting":
       return read.reply ? aiAnswer(u, read.reply) : notARequest(u);
     case "offer":
-      return askOffer(u, text);
+      return askOffer(u, text, { category: read.category, about: read.about });
     case "vague":
       return askWhichItems(u, read.category ?? undefined, read.reply ?? undefined);
     case "unclear":
@@ -2957,7 +2985,25 @@ async function startSell(u: User): Promise<void> {
     await wa.sendText(u.phone, `You already have ${MAX_ACTIVE_LISTINGS} active listings. Mark one as sold or pause it in *My posts* to add another.`);
     return showMenu(u, "Main menu");
   }
+  const hint = freshOfferHint(u);
+  const cat = hint?.category ? getCategory(hint.category) : undefined;
+  if (cat && cat.key !== "other" && (cat.key !== "pharmacy" || u.pharmacy)) {
+    u.step = "OFFER_CAT";
+    u.draft = { mode: "sell", category: cat.key, kind: cat.kind };
+    return prompt(u, () =>
+      wa.sendButtons(u.phone, `We'll list ${cat.kind === "item" ? "it" : "you"} under *${cat.name}*, so people looking for ${cat.kind === "item" ? "it" : "this"} are sent to you. Is that right?`, [
+        { id: "offcat:yes", title: "✅ Yes" },
+        { id: "offcat:change", title: "Change category" },
+      ]),
+    );
+  }
   return askKind(u, "sell");
+}
+
+/** Haiku's hint from "I do catering…", for an hour after they said it. */
+function freshOfferHint(u: User): User["offerHint"] {
+  if (!u.offerHint || Date.now() - u.offerHint.at > 3600_000) return undefined;
+  return u.offerHint;
 }
 
 async function askSellTitle(u: User): Promise<void> {
@@ -2979,6 +3025,12 @@ async function askMileage(u: User): Promise<void> {
 
 async function askSellDesc(u: User): Promise<void> {
   u.step = "SELL_DESC";
+  const suggest = freshOfferHint(u)?.about ?? null;
+  if (u.draft.kind === "service" && suggest) {
+    return prompt(u, () =>
+      wa.sendButtons(u.phone, `Describe your service in one or two lines. Buyers see this.\n\nHow about:\n_${suggest}_\n\nTap *Use this*, or type your own.`, [{ id: "desc:ai", title: "✅ Use this" }]),
+    );
+  }
   if (u.draft.kind === "service") {
     return prompt(u, () =>
       wa.sendText(u.phone, `Describe your service in one or two lines. Buyers see this.\n\nFor example: _${getCategory(u.draft.category ?? "")?.listDesc ?? "what you do and your experience"}_`),
@@ -3147,6 +3199,7 @@ async function createListing(u: User): Promise<void> {
   u.reprompt = null;
   console.log(`[LISTING] ${l.id} listed (${l.category})`);
   track("listing_created", u.phone, { category: l.category, kind: l.kind, condition: l.condition, photos: l.photos.length, nationwide: l.nationwide });
+  u.offerHint = undefined; // used once
   await wa.sendText(
     u.phone,
     `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.${l.townPrices?.length ? `\n\n💵 ${townPriceLine(l.townPrices)}\nCustomers see the price for their own town. To change it, type *PRICES* and your new prices.` : ""}\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`,

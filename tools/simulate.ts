@@ -43,6 +43,7 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category: category ?? "none", item: item ?? "", budget_usd: 0, town: "none", when: "flexible", reply: "", ...more } }] }));
   };
+  if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
   if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
   if (t.includes("mbheda")) return answer("find", "furniture", "double bed", { budget_usd: 150, when: "week" });
   if (t.includes("foni")) return answer("find", "phones", "Samsung phone", { budget_usd: 120 });
@@ -1025,6 +1026,28 @@ async function main(): Promise<void> {
       n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
       check(!has(n, NEW2, /Kutsvaga uye kuisa/) && has(n, NEW2, /How .*works/i), "after 5 AI replies a day, the fixed help text is used (keeps costs small)");
       await send(NEW2, { text: "MENU" });
+      // ---- a caterer offers in Ndebele: Haiku picks the category and drafts the profile line
+      const CATERER = "263785555577";
+      await onboard(CATERER, "Nomsa");
+      n = await send(CATERER, { text: "ngiphekela imitshado lemicimbi" });
+      check(has(n, CATERER, /Do you want to \*offer\* this/), "caterer (Ndebele): asked whether they're offering");
+      n = await send(CATERER, { reply: "offer:yes" });
+      n = await send(CATERER, { reply: "prof:usename" });
+      check(has(n, CATERER, /From what you told us, how about:\n_Catering for weddings and parties in Bulawayo\._/) && has(n, CATERER, /prof:aboutai "✅ Use this"/), "profile: Haiku's suggested line, one tap to use it");
+      n = await send(CATERER, { reply: "prof:aboutai" });
+      check(has(n, CATERER, /Step 3 of 3/), "the suggestion is used; on to the photo");
+      await send(CATERER, { image: "media-77" }, 700);
+      n = await send(CATERER, { reply: "prof:ok" });
+      check(has(n, CATERER, /We'll list you under \*Events, catering & hire\*[\s\S]*Is that right\?/) && !has(n, CATERER, /kind:service/), "listing: Haiku's category is offered for one tap (no item/service or category lists)");
+      n = await send(CATERER, { reply: "offcat:yes" });
+      check(has(n, CATERER, /How about:\n_Catering for weddings and parties in Bulawayo\._/), "service description: same suggestion, one tap");
+      n = await send(CATERER, { reply: "desc:ai" });
+      check(has(n, CATERER, /price/i), "on to the price: name, about, category and description took 4 taps");
+      await send(CATERER, { text: "MENU" });
+      n = await send(BUYER2, { text: "plates for hire this Saturday" });
+      check(has(n, BUYER2, /event, catering and hire providers|Events, catering & hire/), "'plates for hire' goes to Events, catering & hire");
+      await send(BUYER2, { text: "MENU" });
+
       // ---- nobody selling a bed: carpenters who can make one get it as a job
       await send(BUYER2, { text: "MENU" });
       n = await send(BUYER2, { text: "Looking for a wooden bed" });

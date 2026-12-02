@@ -11,7 +11,7 @@ const WORDS: Record<string, string[]> = {
   groceries: ["cooking oil", "mealie meal", "maize meal", "roller meal", "sugar", "rice", "flour", "bread", "milk", "soap", "salt", "tea", "coffee", "margarine", "peanut butter", "cremora", "beans", "pasta", "macaroni", "spaghetti", "eggs", "kapenta", "matemba", "washing powder", "dishwashing liquid", "toilet paper", "nappies", "diapers", "groceries", "grocery", "olivine", "pure drop", "gold leaf", "red seal", "huletts", "lobels", "mazoe", "baked beans", "chicken pieces", "soya chunks", "yoghurt", "juice", "candles", "matches", "detergent", "toothpaste", "lotion", "vaseline"],
   carparts: ["brake pads", "brake pad", "oil filter", "air filter", "fuel filter", "spark plug", "spark plugs", "clutch kit", "cv joint", "fan belt", "engine oil", "shock absorber", "shock absorbers", "wiper blades", "battery terminal", "radiator cap", "timing belt", "bearing", "bearings", "tyre", "tyres", "tire", "tires", "rims", "gearbox", "bumper", "headlight", "headlights", "spares", "spare parts", "car parts", "exhaust", "radiator", "shocks", "side mirror", "brake pads", "alternator", "car battery"],
   appliances: ["defy", "hisense", "kic", "capri", "univa", "sinotec", "telefunken", "bosch", "kenwood", "russell hobbs", "dvd player", "dvd", "decoder", "home theatre", "fridge", "fridges", "refrigerator", "freezer", "deep freezer", "stove", "microwave", "washing machine", "kettle", "tv", "television", "aircon", "air conditioner", "heater", "geyser", "iron", "blender", "toaster", "dishwasher", "gas stove", "hot plate"],
-  furniture: ["ottoman", "recliner", "sofa", "couch", "lounge suite", "bed", "mattress", "table", "chair", "chairs", "wardrobe", "desk", "cabinet", "dining", "dining set", "bunk bed", "headboard", "dressing table", "bookshelf", "curtains", "carpet"],
+  furniture: ["plates", "cups", "pots", "cutlery", "crockery", "dinner set", "glasses", "ottoman", "recliner", "sofa", "couch", "lounge suite", "bed", "mattress", "table", "chair", "chairs", "wardrobe", "desk", "cabinet", "dining", "dining set", "bunk bed", "headboard", "dressing table", "bookshelf", "curtains", "carpet"],
   building: ["roof", "jojo", "jojo tank", "water tank", "door", "doors", "window", "windows", "cement", "bricks", "roofing", "roofing sheets", "tiles", "timber", "gate", "steel door", "sand", "river sand", "pit sand", "quarry", "ibr", "zinc", "paint tin", "wall tiles", "hardware", "wheelbarrow", "pvc pipe", "door frame", "brickforce", "rhinoboard"],
   // mining (Zolile, 2 Dec). English only (Zolile: no Shona/Ndebele words here).
   mining: [
@@ -32,7 +32,11 @@ const WORDS: Record<string, string[]> = {
   electrical: ["electrician", "electrical", "wiring", "solar", "solar system", "inverter", "panels", "rewiring", "dstv installation", "cctv"],
   painting: ["painter", "painting", "builder", "builders", "plaster", "plastering", "tiler", "tiling", "bricklayer", "renovation", "renovations", "roofing contractor", "build a house"],
   beauty: ["hair", "braids", "makeup", "make up", "nails", "barber", "salon", "lashes", "wig", "hairdresser", "dreadlocks", "facial", "massage"],
-  events: ["venue", "wedding", "decor", "catering", "caterer", "dj", "mc", "party", "event", "tent", "photographer", "videographer", "birthday", "conference room", "chairs hire"],
+  events: [
+    // catering and hire (Zolile, 3 Dec): hiring for an event lands here; buying for home goes to furniture
+    "catering services", "caterers", "plates for hire", "hire plates", "plate hire", "chair hire", "chairs for hire", "hire chairs", "table hire", "tables for hire",
+    "tent hire", "tents for hire", "hire tents", "cutlery hire", "crockery hire", "hire cutlery", "hire crockery", "catering equipment", "chafing dishes", "linen hire", "decor hire", "for hire for an event",
+    "venue", "wedding", "decor", "catering", "caterer", "dj", "mc", "party", "event", "tent", "photographer", "videographer", "birthday", "conference room", "chairs hire"],
   printing: ["printing", "print", "banner", "banners", "stickers", "vinyl", "flyers", "branding", "t-shirt printing", "business cards", "signage", "embroidery"],
   moving: ["moving", "movers", "removals", "truck hire", "transport", "delivery", "lorry", "relocate", "move house"],
   borehole: [
@@ -148,6 +152,8 @@ function categoryScores(text: string): [string, number][] {
     }
     if (s) scores.set(key, s);
   }
+  // "hire plates and chairs": hiring for an event is the events service, not buying furniture (Zolile, 3 Dec).
+  if (/\b(?:hire|hiring|for hire|to hire)\b/i.test(text) && scores.has("events")) scores.delete("furniture");
   // "fix my fridge", "install solar": a repair word turns an item into a job.
   if (REPAIR.test(text)) {
     for (const key of [...scores.keys()]) if (!SERVICE_KEYS.has(key)) scores.delete(key);
