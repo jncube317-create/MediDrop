@@ -36,7 +36,12 @@ function rollDay(): void {
   }
 }
 
-function systemPrompt(categories: AiCategory[]): string {
+export interface AiTown {
+  key: string;
+  name: string;
+}
+
+function systemPrompt(categories: AiCategory[], towns: AiTown[], facts: string): string {
   return [
     "You sort messages people send to Scoutly, a WhatsApp marketplace in Zimbabwe that connects people looking for something with people and shops that sell or offer it.",
     "Messages may be in English, Shona, Ndebele, slang or misspelt. Read them as a local would.",
@@ -49,6 +54,18 @@ function systemPrompt(categories: AiCategory[]): string {
     "- unclear: none of the above, or you're not sure.",
     "For find, offer and vague, pick the best category key from the list, or none if nothing fits. Use 'other' only for a real request that fits nothing else.",
     "item: what they want or offer, in plain English, at most 6 words (e.g. 'second-hand fridge', 'borehole drilling'), or empty.",
+    "Context decides the category, not single words: 'my geyser is leaking' is plumbing, 'mbheda' is a bed (furniture), 'foni' is a phone.",
+    "budget_usd: a budget or price they gave, as a number in US dollars (e.g. '$150', 'madhora 150', '150 bucks'), or 0 if none.",
+    "town: the key of a town they named, or none. when: today, week (this week / soon), or flexible.",
+    "reply: ONLY for question, greeting, vague and unclear. A short, friendly reply (at most 2 sentences) in the same language and style the person wrote in (English, Shona, Ndebele or a mix).",
+    "- Use ONLY the Scoutly facts below. Never invent sellers, prices, people, places or features.",
+    "- Never give medical, legal or financial advice. For those, say a professional or pharmacist can help.",
+    "- If you can't help, say they can type SUPPORT to reach a person. Never include phone numbers or links.",
+    "- For vague, ask which items exactly. For greeting and unclear, invite them to say what they're looking for or offering.",
+    "For find and offer, leave reply empty.",
+    "Towns (key: name): " + towns.map((t) => `${t.key}: ${t.name}`).join(", "),
+    "Scoutly facts:",
+    facts,
     "Categories (key: name, kind, example):",
     ...categories.map((c) => `${c.key}: ${c.name} (${c.kind}), e.g. ${c.example}`),
     "Never answer the person. Only call the tool.",
@@ -56,7 +73,7 @@ function systemPrompt(categories: AiCategory[]): string {
 }
 
 /** Ask Haiku what a message means. Null = don't know (no key, cap reached, slow, error): fall back to the old way. */
-export async function readMessage(text: string, categories: AiCategory[]): Promise<AiRead | null> {
+export async function readMessage(text: string, categories: AiCategory[], towns: AiTown[] = [], facts = "", allowReply = false): Promise<AiRead | null> {
   if (!env.ANTHROPIC_API_KEY) return null;
   rollDay();
   if (used >= env.AI_DAILY_MAX) return null;
@@ -71,8 +88,8 @@ export async function readMessage(text: string, categories: AiCategory[]): Promi
       headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: env.AI_MODEL,
-        max_tokens: 200,
-        system: systemPrompt(categories),
+        max_tokens: 300,
+        system: systemPrompt(categories, towns, facts),
         tools: [
           {
             name: "sort_message",
@@ -83,8 +100,12 @@ export async function readMessage(text: string, categories: AiCategory[]): Promi
                 intent: { type: "string", enum: INTENTS },
                 category: { type: "string", enum: [...keys, "none"], description: "Category key, or none" },
                 item: { type: "string", description: "What they want or offer in plain English, at most 6 words; empty if unknown" },
+                budget_usd: { type: "number", description: "Budget in US dollars, or 0 if none" },
+                town: { type: "string", enum: [...towns.map((t) => t.key), "none"] },
+                when: { type: "string", enum: ["today", "week", "flexible"] },
+                reply: { type: "string", description: "Only for question, greeting, vague or unclear: a short reply in their language; otherwise empty" },
               },
-              required: ["intent", "category", "item"],
+              required: ["intent", "category", "item", "budget_usd", "town", "when", "reply"],
             },
           },
         ],
@@ -99,7 +120,7 @@ export async function readMessage(text: string, categories: AiCategory[]): Promi
     }
     const body = (await res.json()) as { content?: { type: string; input?: Record<string, unknown> }[] };
     const input = body.content?.find((c) => c.type === "tool_use")?.input;
-    return input ? cleanRead(input, keys) : null;
+    return input ? cleanRead(input, keys, towns.map((t) => t.key), allowReply) : null;
   } catch (e) {
     failed += 1;
     console.log(`[AI] ${(e as Error).name === "AbortError" ? "timed out" : "failed"}`);

@@ -435,7 +435,14 @@ test("admin-added words: count like built-in ones; a word two service categories
 test("AI answers are only trusted when they fit (known intent, real category, short item)", async () => {
   const { cleanRead } = await import("../src/aisort");
   const keys = ["appliances", "mechanic"];
-  assert.deepEqual(cleanRead({ intent: "find", category: "appliances", item: "second-hand fridge" }, keys), { intent: "find", category: "appliances", item: "second-hand fridge" });
+  assert.deepEqual(cleanRead({ intent: "find", category: "appliances", item: "second-hand fridge", budget_usd: 150, town: "byo", when: "week", reply: "hi" }, keys, ["byo"], true), { intent: "find", category: "appliances", item: "second-hand fridge", budgetCents: 15_000, city: "byo", when: "week", reply: null }, "find never carries a reply");
+  const q = cleanRead({ intent: "question", category: "none", item: "", budget_usd: 0, town: "mars", when: "flexible", reply: "Searching is free." }, keys, ["byo"], true)!;
+  assert.equal(q.reply, "Searching is free.");
+  assert.equal(q.city, null, "unknown town dropped");
+  assert.equal(q.budgetCents, null);
+  assert.equal(cleanRead({ intent: "question", reply: "Call 077 123 4567" }, keys, [], true)?.reply, null, "a reply with a phone number is dropped");
+  assert.equal(cleanRead({ intent: "question", reply: "See www.example.com" }, keys, [], true)?.reply, null, "a reply with a link is dropped");
+  assert.equal(cleanRead({ intent: "question", reply: "Searching is free." }, keys, [], false)?.reply, null, "no reply once the person's daily AI replies are used up");
   assert.equal(cleanRead({ intent: "buy-now", category: "appliances", item: "x" }, keys), null, "unknown intent");
   assert.equal(cleanRead({ intent: "find", category: "rockets", item: "x" }, keys)?.category, null, "unknown category dropped");
   assert.equal(cleanRead({ intent: "find", category: "appliances", item: "y".repeat(80) }, keys)?.item, null, "long item dropped");

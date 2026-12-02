@@ -118,6 +118,7 @@ interface Profile {
 }
 
 interface User {
+  aiReplies?: { day: string; n: number }; // AI answers today (capped per person)
   phone: string;
   name: string | null;
   profile: Profile | null;
@@ -2301,44 +2302,93 @@ async function notARequest(u: User): Promise<void> {
   );
 }
 
-async function askWhichItems(u: User, category: string | undefined): Promise<void> {
+async function askWhichItems(u: User, category: string | undefined, reply?: string): Promise<void> {
   track("asked_which_items", u.phone, { category: category ?? "unknown" });
   u.step = "FIND_TEXT";
   u.draft = { mode: "find", ...(category ? { category, kind: getCategory(category)?.kind } : {}) };
   const eg = getCategory(category ?? "")?.example;
-  await wa.sendText(u.phone, `Which ones exactly? Name the items, so we can find who has them.${eg ? `\ne.g. _${eg}_` : "\ne.g. _cooking oil 2L, rice 10kg_"}`);
+  if (reply) countAiReply(u);
+  await wa.sendText(u.phone, reply ? fit(reply, 600) : `Which ones exactly? Name the items, so we can find who has them.${eg ? `\ne.g. _${eg}_` : "\ne.g. _cooking oil 2L, rice 10kg_"}`);
 }
 
 const aiCategories = (): AiCategory[] => CATEGORIES.map((c) => ({ key: c.key, name: c.name, kind: c.kind, example: c.example }));
 
-async function quickFind(u: User, raw: string, opts: { skipChecks?: boolean } = {}): Promise<void> {
-  const text = clean(raw, 300);
-  const pickedFirst = Boolean(u.draft.category); // picked from the category list before typing
-  if (!opts.skipChecks && !pickedFirst && !medicineWord(text)) {
-    if (NOT_A_REQUEST.test(text)) return notARequest(u);
-    if (ABOUT_SCOUTLY.test(text)) return explainScoutly(u);
-    if (OFFER_LIKE.test(text)) return askOffer(u, text);
-    if (TOO_VAGUE.test(subjectOf(text).trim())) return askWhichItems(u, guessCategory(text));
-  }
-  let aiText = text;
-  if (!opts.skipChecks && !pickedFirst && !understand(text, CITIES).category && !medicineWord(text)) {
-    const read = await readMessage(text, aiCategories());
-    track("ai_read", u.phone, { intent: read?.intent ?? "none", category: read?.category ?? "none" });
-    if (read?.intent === "question") return explainScoutly(u);
-    if (read?.intent === "greeting") return notARequest(u);
-    if (read?.intent === "offer") return askOffer(u, text);
-    if (read?.intent === "vague") return askWhichItems(u, read.category ?? undefined);
-    if (read?.intent === "find" && read.category) {
-      u.draft.category = read.category;
-      // Keep their words, add the plain-English item so sellers' words match ("firiji" → "fridge").
-      if (read.item && !text.toLowerCase().includes(read.item.toLowerCase())) aiText = clean(`${text} (${read.item})`, 300);
-    }
-  }
-  return findNow(u, aiText);
+/** AI replies per person per day (questions, greetings): keeps costs and chatter small. */
+const AI_REPLIES_PER_DAY = 5;
+function canAiReply(u: User): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  return !u.aiReplies || u.aiReplies.day !== today || u.aiReplies.n < AI_REPLIES_PER_DAY;
+}
+function countAiReply(u: User): void {
+  const today = new Date().toISOString().slice(0, 10);
+  u.aiReplies = u.aiReplies?.day === today ? { day: today, n: u.aiReplies.n + 1 } : { day: today, n: 1 };
+}
+/** The only facts the AI may use when it answers: Scoutly's own help and rules text. */
+const aiFacts = (): string =>
+  [HOW_IT_WORKS(), `Rules: ${env.APP_NAME} only connects people and isn't responsible for any deal. No illegal goods. Medicines: anyone may search; only licensed pharmacies can sell. Typing SUPPORT reaches a person. Typing MENU shows the menu. To sell or offer a service: MENU, then Sell or offer something.`]
+    .join("\n\n")
+    .replace(/[*_]/g, "");
+
+/** A short AI answer in their language, then the two things they can do. */
+async function aiAnswer(u: User, reply: string): Promise<void> {
+  countAiReply(u);
+  track("ai_replied", u.phone, {});
+  u.step = "MENU";
+  u.draft = {};
+  await wa.sendButtons(u.phone, fit(reply, 900), [
+    { id: "menu:find", title: "🔍 Find something" },
+    { id: "menu:sell", title: "💼 Sell or offer" },
+    { id: "menu:support", title: "🙋 Talk to a person" },
+  ]);
 }
 
-async function findNow(u: User, text: string): Promise<void> {
+/** Without the AI (no key, slow, down): the free rules, then the word lists. */
+async function rulesRoute(u: User, text: string): Promise<void> {
+  if (ABOUT_SCOUTLY.test(text)) return explainScoutly(u);
+  if (OFFER_LIKE.test(text)) return askOffer(u, text);
+  if (TOO_VAGUE.test(subjectOf(text).trim())) return askWhichItems(u, guessCategory(text));
+  return findNow(u, text);
+}
+
+async function quickFind(u: User, raw: string, opts: { skipChecks?: boolean } = {}): Promise<void> {
+  const text = clean(raw, 300);
+  const pickedFirst = Boolean(u.draft.category); // picked from the category list (or "which items?") before typing
+  if (opts.skipChecks || pickedFirst || medicineWord(text)) return findNow(u, text); // medicines never go to the AI
+  if (NOT_A_REQUEST.test(text)) return notARequest(u);
+  // Claude Haiku reads every typed request, so context decides ("my geyser is leaking" = plumbing).
+  const read = await readMessage(text, aiCategories(), CITIES, aiFacts(), canAiReply(u));
+  track("ai_read", u.phone, { intent: read?.intent ?? "none", category: read?.category ?? "none" });
+  if (!read) return rulesRoute(u, text);
+  switch (read.intent) {
+    case "question":
+      return read.reply ? aiAnswer(u, read.reply) : explainScoutly(u);
+    case "greeting":
+      return read.reply ? aiAnswer(u, read.reply) : notARequest(u);
+    case "offer":
+      return askOffer(u, text);
+    case "vague":
+      return askWhichItems(u, read.category ?? undefined, read.reply ?? undefined);
+    case "unclear":
+      if (read.reply) return aiAnswer(u, read.reply);
+      return rulesRoute(u, text);
+    case "find": {
+      if (read.category) u.draft.category = read.category;
+      // Keep their words, add the plain-English item so sellers' words match ("mbheda" → "double bed").
+      const words = read.item && !text.toLowerCase().includes(read.item.toLowerCase()) ? clean(`${text} (${read.item})`, 300) : text;
+      return findNow(u, words, { budgetCents: read.budgetCents, city: read.city, when: read.when });
+    }
+  }
+}
+
+async function findNow(u: User, text: string, ai: { budgetCents?: number | null; city?: string | null; when?: "today" | "week" | "flexible" | null } = {}): Promise<void> {
   const got = understand(text, CITIES);
+  // The AI fills what the word rules missed (rules win when both found something: they read the exact words).
+  if (got.budgetCents === undefined && ai.budgetCents) {
+    got.budgetCents = ai.budgetCents;
+    got.budgetText = formatUsd(ai.budgetCents).replace(".00", "");
+  }
+  if (!got.city && ai.city) got.city = ai.city;
+  if (!got.when && ai.when && ai.when !== "flexible") got.when = ai.when;
   const keepCategory = u.draft.category; // picked from the category list, or read by AI
   u.draft = {
     mode: "find",

@@ -2,20 +2,36 @@
 
 export type AiIntent = "find" | "offer" | "question" | "greeting" | "vague" | "unclear";
 
+export type AiWhen = "today" | "week" | "flexible";
+
 export interface AiRead {
   intent: AiIntent;
   category: string | null;
   item: string | null;
+  budgetCents: number | null; // a budget they gave, in US cents
+  city: string | null; // a town key they named
+  when: AiWhen | null;
+  reply: string | null; // a short answer in their language (questions, greetings, vague, unclear only)
 }
 
 export const INTENTS: AiIntent[] = ["find", "offer", "question", "greeting", "vague", "unclear"];
 
-/** Only trust what fits: a known intent, a real category key, a short item. */
-export function cleanRead(input: Record<string, unknown>, keys: string[]): AiRead | null {
+/** Only trust what fits: a known intent, a real category and town, a sane budget, a short safe reply. */
+export function cleanRead(input: Record<string, unknown>, keys: string[], townKeys: string[] = [], allowReply = false): AiRead | null {
   const intent = String(input.intent ?? "") as AiIntent;
   if (!INTENTS.includes(intent)) return null;
   const category = typeof input.category === "string" && keys.includes(input.category) ? input.category : null;
   const raw = typeof input.item === "string" ? input.item.replace(/[^\p{L}\p{N} '&/-]/gu, " ").replace(/\s+/g, " ").trim() : "";
   const item = raw && raw.length <= 60 && !/\d{6,}/.test(raw.replace(/\s/g, "")) ? raw : null; // never pass on a phone number
-  return { intent, category, item };
+  const b = Number(input.budget_usd);
+  const budgetCents = Number.isFinite(b) && b > 0 && b < 1_000_000 ? Math.round(b * 100) : null;
+  const city = typeof input.town === "string" && townKeys.includes(input.town) ? input.town : null;
+  const when = input.when === "today" || input.when === "week" ? input.when : input.when === "flexible" ? "flexible" : null;
+  let reply: string | null = null;
+  if (allowReply && ["question", "greeting", "vague", "unclear"].includes(intent) && typeof input.reply === "string") {
+    const r = input.reply.replace(/\s+\n/g, "\n").trim();
+    const unsafe = /https?:|www\.|wa\.me|@\w+\.|\d{6,}/i.test(r.replace(/[\s-]/g, ""));
+    if (r && r.length <= 400 && !unsafe) reply = r;
+  }
+  return { intent, category, item, budgetCents, city, when, reply };
 }

@@ -32,15 +32,23 @@ const NAMES: Record<string, string> = { [CUSTOMER]: "CUSTOMER", [PROVIDER]: "PRO
 // ---- fake Anthropic API (Claude Haiku): scripted answers for the AI checks
 let aiCalls = 0;
 let aiLastModel = "";
+let aiLastSystem = "";
 function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   aiCalls += 1;
-  const p = JSON.parse(raw) as { model: string; messages: { content: string }[] };
+  const p = JSON.parse(raw) as { model: string; system: string; messages: { content: string }[] };
   aiLastModel = p.model;
+  aiLastSystem = p.system;
   const t = String(p.messages[0]?.content ?? "").toLowerCase();
-  const answer = (intent: string, category: string | null, item: string | null) => {
+  const answer = (intent: string, category: string | null, item: string | null, more: Record<string, unknown> = {}) => {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category, item } }] }));
+    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category: category ?? "none", item: item ?? "", budget_usd: 0, town: "none", when: "flexible", reply: "", ...more } }] }));
   };
+  if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
+  if (t.includes("mbheda")) return answer("find", "furniture", "double bed", { budget_usd: 150, when: "week" });
+  if (t.includes("foni")) return answer("find", "phones", "Samsung phone", { budget_usd: 120 });
+  if (t.includes("zvinodhura")) return answer("question", null, null, { reply: "Kutsvaga uye kuisa zvinhu ndekwemahara. Unongoshandisa 1 credit kana mese mabvumirana kuchinjana nhamba." });
+  if (t.includes("leak a number")) return answer("question", null, null, { reply: "Call us on 0771234567 for help." });
+  if (t.includes("ngicela usizo")) return answer("unclear", null, null, { reply: "Yebo! Ngingakusiza ngani? Ngitshela okufunayo." });
   if (t.includes("slow")) return void setTimeout(() => answer("find", "appliances", "fridge"), 5000);
   if (t.includes("firiji")) return answer("find", "appliances", "second-hand fridge");
   if (t.includes("ndinogadzira")) return answer("offer", "mechanic", "car repairs");
@@ -995,6 +1003,27 @@ async function main(): Promise<void> {
       await sleep(4000);
       n = flush();
       check(has(n, NEW2, /Which category/) && Date.now() - t0 < 5500, "a slow AI (over 3.5 s) is skipped: Scoutly carries on the old way");
+      await send(NEW2, { text: "MENU" });
+      // ---- context, fewer messages, short answers in their language
+      n = await send(NEW2, { text: "my geyser is leaking" });
+      check(has(n, NEW2, /Plumbing/) && !has(n, NEW2, /Car parts/), "context wins: 'my geyser is leaking' goes to Plumbing, not Car parts");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "ukuthi thina njani ndirikutsvaga mbheda ye double this week" });
+      check(has(n, NEW2, /Furniture/) && has(n, NEW2, /up to \$150/) && has(n, NEW2, /this week|This week/), "'ndirikutsvaga mbheda' goes to Furniture, with the budget and timing from the same message");
+      await send(NEW2, { text: "MENU" });
+      n = await send(NEW2, { text: "ndirikutsvaga foni yeSamsung" });
+      check(!has(n, NEW2, /What's your budget|budget\?/i) && has(n, NEW2, /up to \$120/), "a budget read from the message skips the budget question (fewer messages)");
+      await send(NEW2, { text: "MENU" });
+      check(/1 credit = 1 number swap/.test(aiLastSystem), "the AI is only given Scoutly's own help text as facts");
+      n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
+      check(has(n, NEW2, /Kutsvaga uye kuisa zvinhu ndekwemahara/) && has(n, NEW2, /Talk to a person/), "a question gets a short answer in their language, plus Find / Sell / Talk to a person");
+      n = await send(NEW2, { text: "ngicela usizo" });
+      check(has(n, NEW2, /Yebo! Ngingakusiza ngani/), "an unclear message in Ndebele gets a short reply in Ndebele (greetings like 'sawubona' still show the menu)");
+      n = await send(NEW2, { text: "can you leak a number for me" });
+      check(!has(n, NEW2, /0771234567/) && has(n, NEW2, /How .*works/i), "an AI reply with a phone number is never sent: the fixed help text instead");
+      for (let i = 0; i < 4; i++) await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
+      n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
+      check(!has(n, NEW2, /Kutsvaga uye kuisa/) && has(n, NEW2, /How .*works/i), "after 5 AI replies a day, the fixed help text is used (keeps costs small)");
       await send(NEW2, { text: "MENU" });
       n = await send(ADMIN, { text: "STATS" });
       check(has(n, ADMIN, /🤖 AI reads today: \d+ \/ 500 \(⚠️ 1 failed\)/), "STATS shows AI reads today, the daily cap and failures (the slow one)");
