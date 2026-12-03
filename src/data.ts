@@ -78,6 +78,52 @@ export interface Bundle {
 }
 
 // Placeholder prices to test. $2 is the smallest so EcoCash/Paynow fees don't eat it.
+/**
+ * Hardware shops' price list (Zolile, 3 Dec). Product photos live in public/demo/hw-NN.jpg; items without one
+ * are compared by price only until a photo is added. The unit is part of the name so every shop prices the same thing.
+ */
+export const HARDWARE_ITEMS: { no: number; name: string }[] = [
+  { no: 1, name: "PPC Surebuild cement 50kg" },
+  { no: 2, name: "Midlands Portland Cement 50kg" },
+  { no: 3, name: "River sand (per tonne)" },
+  { no: 4, name: "Pit sand (per tonne)" },
+  { no: 5, name: "Quarry stone 19mm (per tonne)" },
+  { no: 6, name: "Common bricks (per 1000)" },
+  { no: 7, name: "Cement blocks 6 inch (each)" },
+  { no: 8, name: "Brickforce (roll)" },
+  { no: 9, name: "Y12 steel bar 6m" },
+  { no: 10, name: "Concrete lintel 2.4m" },
+  { no: 11, name: "IBR roofing sheet 0.4mm (per metre)" },
+  { no: 12, name: "Chromadek roofing sheet (per metre)" },
+  { no: 13, name: "Roofing timber 50x76 (per metre)" },
+  { no: 14, name: "Roof ridge (each)" },
+  { no: 15, name: "Roofing nails (per kg)" },
+  { no: 16, name: "Steel door frame standard" },
+  { no: 17, name: "Flush door standard" },
+  { no: 18, name: "Steel window frame" },
+  { no: 19, name: "PVC pipe 110mm 6m" },
+  { no: 20, name: "HDPE pipe 25mm (100m roll)" },
+  { no: 21, name: "Water tank 5000 litres" },
+  { no: 22, name: "Toilet set close-coupled" },
+  { no: 23, name: "Geyser 150 litres" },
+  { no: 24, name: "Electrical cable 2.5mm twin and earth (100m roll)" },
+  { no: 25, name: "LED bulb 9W" },
+  { no: 26, name: "Double plug socket" },
+  { no: 27, name: "Circuit breaker 20A" },
+  { no: 28, name: "PVA paint 20 litres" },
+  { no: 29, name: "Enamel paint 5 litres" },
+  { no: 30, name: "Paint roller and tray set" },
+  { no: 31, name: "Floor tiles 60x60 (per square metre)" },
+  { no: 32, name: "Tile adhesive 20kg" },
+  { no: 33, name: "Wheelbarrow" },
+  { no: 34, name: "Shovel" },
+  { no: 35, name: "Hoe (badza)" },
+  { no: 36, name: "Wire nails 75mm (per kg)" },
+  { no: 37, name: "Heavy-duty padlock" },
+  { no: 38, name: "Barbed wire (roll)" },
+  { no: 39, name: "Diamond mesh fence 1.8m (roll)" },
+];
+
 export const BUNDLES: Bundle[] = [
   // Free users get 3 credits a week, so these are for active buyers and sellers.
   // 50c → 43c → 38c per credit: a real reward for the bigger bundle without giving swaps away.

@@ -17,6 +17,7 @@ import * as wa from "./wa";
 import {
   AD_TAP_COST,
   BUNDLES,
+  HARDWARE_ITEMS,
   CATEGORIES,
   ADMIN_TEST_BUNDLE,
   CARDS_PER_RESULT,
@@ -52,6 +53,8 @@ import { formatUsd } from "./money";
 import { checkPayment, startPayment } from "./pay";
 import { formatLocalNumber, networkMatches, normalizeZwMobile, toLocalNumber } from "./paystatus";
 import { track } from "./analytics";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
 import { readMessage, aiUsage, type AiCategory } from "./ai";
@@ -367,6 +370,7 @@ export async function initState(): Promise<void> {
   } else {
     console.warn("⚠️ No SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: data lives in memory and is wiped on every redeploy.");
   }
+  seedHardware(); // after saved products load, so existing ones are reused (runs with or without a database)
   seedSamples();
 }
 
@@ -1830,12 +1834,14 @@ const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carpar
  * Kind → the listing category they serve.
  */
 const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones", hardware: "building" };
+/** Shops that send a price list, and the product category their list covers. Hardware does both (price list + requests). */
+const PRICE_LIST_KINDS: Partial<Record<ShopKind, string>> = { groceries: "groceries", carparts: "carparts", hardware: "building" };
 const SHOP_CONTACT_COST = 1; // buyer pays this once per shop; the shop pays nothing
 const SHOP_ASK_MAX = 10; // shops one "Ask all shops" reaches
 const PEOPLE_CARDS_WITH_SHOPS = 5; // fewer photos when a shop list follows
 
 function sendsPrices(u: User): boolean {
-  return Boolean(u.shop) && !REQUEST_KINDS[u.shop?.kind ?? "groceries"];
+  return Boolean(u.shop) && Boolean(PRICE_LIST_KINDS[u.shop?.kind ?? "groceries"]);
 }
 
 /** Approved shops that serve this category: the buyer's area first (Bulawayo CBD and suburbs, or outside). */
@@ -1907,9 +1913,10 @@ async function releaseHeldPrices(admin: string, p: Product): Promise<void> {
 async function adminProductPhoto(admin: string, mediaId: string, caption: string): Promise<void> {
   const link = await savePhoto(mediaId);
   if (!link) return void (await wa.sendText(admin, "That photo didn't come through. Please send it again."));
-  const m = caption.match(/^\s*photo\s+(PR-\d+)/i);
+  const m = caption.match(/^\s*photo\s+((?:PR|HW)-\d+)/i);
   if (m) {
-    const p = products.get(m[1]!.toUpperCase());
+    const typed = m[1]!.toUpperCase();
+    const p = products.get(typed) ?? products.get(typed.replace(/^HW-(\d)$/, "HW-0$1")); // "HW-9" = HW-09
     if (!p) return void (await wa.sendText(admin, `No product ${m[1]}. Type PRODUCTS to see the list.`));
     p.photo = link;
     return void (await wa.sendText(admin, `✅ New photo for *${p.id} · ${p.name}*.`));
@@ -1929,7 +1936,7 @@ async function askShopKind(u: User): Promise<void> {
         { id: "shopkind:groceries", title: "🛒 Grocery shop", description: "You send prices; shoppers compare" },
         { id: "shopkind:carparts", title: "🔧 Car spares shop", description: "You send prices; drivers compare" },
         { id: "shopkind:phones", title: "📱 Phone shop", description: "Buyers' requests come to you" },
-        { id: "shopkind:hardware", title: "🔨 Hardware shop", description: "Building supplies: buyers' requests come to you" },
+        { id: "shopkind:hardware", title: "🔨 Hardware shop", description: "You send prices; builders compare + requests" },
       ],
       "Shop type",
     ),
@@ -1964,9 +1971,12 @@ async function submitShop(u: User): Promise<void> {
   await wa.sendText(u.phone, "Thank you 🙏 We'll check your shop and reply here, usually within a day.");
   if (!env.ADMIN_PHONE) return;
   if (u.profile?.photo) await wa.sendImageLink(env.ADMIN_PHONE, u.profile.photo, `👤 Owner's profile photo: ${u.profile.name} (${prettyPhone(u.phone)})`);
+  // Haiku's second opinion for the admin: does this read like a real shop?
+  const read = await readMessage(`Shop application: ${u.shopApplication ?? ""}. Type: ${SHOP_KINDS[u.shopKind ?? "groceries"]}. Hours: ${u.shopHours ?? ""}`.slice(0, 400), aiCategories(), CITIES);
+  const aiNote = read && !read.shop ? "\n\n⚠️ AI: this looks more like an individual seller than a shop. Check before approving; you can reject and suggest *Sell or offer*." : "";
   await wa.sendButtons(
     env.ADMIN_PHONE,
-    `🏪 *Shop application*\nFrom: ${nameOf(u.phone)} ${prettyPhone(u.phone)}\n🏪 ${u.shopApplication ?? ""} (${SHOP_KINDS[u.shopKind ?? "groceries"]})\n🕒 ${u.shopHours ?? ""}\n📍 ${SHOP_AREAS[area]}${u.shop ? `\n\nAlready a shop: ${u.shop.name} (${SHOP_KINDS[u.shop.kind ?? "groceries"]}). Approving switches it to this.` : ""}`,
+    `🏪 *Shop application*\nFrom: ${nameOf(u.phone)} ${prettyPhone(u.phone)}\n🏪 ${u.shopApplication ?? ""} (${SHOP_KINDS[u.shopKind ?? "groceries"]})\n🕒 ${u.shopHours ?? ""}\n📍 ${SHOP_AREAS[area]}${u.shop ? `\n\nAlready a shop: ${u.shop.name} (${SHOP_KINDS[u.shop.kind ?? "groceries"]}). Approving switches it to this.` : ""}${aiNote}`,
     [
       { id: `shop:ok:${u.phone}`, title: "Approve" },
       { id: `shop:no:${u.phone}`, title: "Reject" },
@@ -1981,7 +1991,7 @@ async function askShopDetails(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendText(
       u.phone,
-      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery and spares shops only send prices; we supply the product photos. Phone and hardware shops answer buyers' requests.\n\n*Step 1 of 5:* What's your shop called? Just the name.",
+      "🏪 *List your shop's prices on Scoutly*\n\nShoppers will see your shop name, area (e.g. Bulawayo CBD), opening hours and WhatsApp number. We never show a street address. Grocery, spares and hardware shops send prices; we supply the product photos. Phone and hardware shops also answer buyers' requests.\n\n_Only for shops with a physical store and stock. Selling your own items or offering a service? Type MENU and tap *Sell or offer* instead._\n\n*Step 1 of 5:* What's your shop called? Just the name.",
     ),
   );
 }
@@ -1999,13 +2009,17 @@ async function reviewShop(admin: string, phone: string, approve: boolean): Promi
     track("shop_approved", phone, {});
     await wa.sendText(admin, `✅ ${name} is now a shop.`);
     await tell(phone, `✅ *${name}* is approved as a shop on ${env.APP_NAME}.`);
-    if (REQUEST_KINDS[kind]) {
+    if (REQUEST_KINDS[kind] && !PRICE_LIST_KINDS[kind]) {
       p.step = "MENU";
       await tell(
         phone,
         `📱 *How it works for ${SHOP_KINDS[kind].toLowerCase()}s*\n\n1. People searching for ${catName(REQUEST_KINDS[kind]!).toLowerCase()} see your shop's name, area and hours.\n2. When a buyer taps *Ask all shops*, their request comes here. Reply with what you have and the price.\n3. Buyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number, then message you directly.\n\nIt's free for you. Type MENU any time.`,
       );
-    } else await sendPriceList(p);
+    } else {
+      if (REQUEST_KINDS[kind])
+        await tell(phone, `🔨 Two ways buyers find you:\n1. *Your price list* (next message): buyers searching for these items see your price next to other shops.\n2. *Requests:* for anything not on the list, buyers can tap *Ask all shops* and their request comes here. Reply with what you have and the price.\n\nBuyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number. It's free for you.`);
+      await sendPriceList(p);
+    }
   } else {
     await wa.sendText(admin, `Rejected ${nameOf(phone)}'s shop application.`);
     await tell(phone, "Sorry, we couldn't approve your shop yet. Reply SHOP to apply again.");
@@ -2024,8 +2038,33 @@ const LIST_CHUNK = 40; // products per message, so the list stays easy to copy o
 
 /** Products a shop prices: its kind's products, in a stable order (sorted by name). */
 function listFor(shop: User): Product[] {
-  const kind = shop.shop?.kind ?? "groceries";
-  return [...products.values()].filter((p) => p.category === kind).sort((a, b) => a.name.localeCompare(b.name));
+  const cat = PRICE_LIST_KINDS[shop.shop?.kind ?? "groceries"] ?? "groceries";
+  const list = [...products.values()].filter((p) => p.category === cat);
+  // Hardware keeps the agreed order (cement, sand, bricks…); the others are alphabetical.
+  if (cat === "building") {
+    const order = new Map(HARDWARE_ITEMS.map((h) => [h.name.toLowerCase(), h.no]));
+    return list.sort((a, b) => (order.get(a.name.toLowerCase()) ?? 999) - (order.get(b.name.toLowerCase()) ?? 999) || a.name.localeCompare(b.name));
+  }
+  return list.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Hardware price list (Zolile, 3 Dec): the 39 items exist as products once, with a photo where we have one.
+ * Silent: nobody is messaged. Adding a photo later (public/demo/hw-NN.jpg) shows up on the next start-up.
+ */
+function seedHardware(): void {
+  for (const h of HARDWARE_ITEMS) {
+    const file = `hw-${String(h.no).padStart(2, "0")}.jpg`;
+    const photo = existsSync(join(process.cwd(), "public", "demo", file)) ? demoPhoto(file) : null;
+    const found = [...products.values()].find((p) => p.name.toLowerCase() === h.name.toLowerCase());
+    if (found) {
+      if (!found.photo && photo) found.photo = photo;
+      continue;
+    }
+    // HW-01…HW-39 match the list numbers, so "PHOTO HW-09" adds a photo for item 9.
+    const p: Product = { id: `HW-${String(h.no).padStart(2, "0")}`, name: h.name, category: "building", photo, prices: {}, createdAt: Date.now() };
+    products.set(p.id, p);
+  }
 }
 
 /** Sends the shop's price list: instructions, then the list on its own (easy to copy), last prices filled in. */
@@ -2437,7 +2476,9 @@ async function findNow(u: User, text: string, ai: { budgetCents?: number | null;
   u.draft.understood = Boolean(got.category);
   if (medicineWord(text)) return findMedicine(u);
   // Only compare shop prices when the search is about that kind of product ("toyota hilux" is a car, not brake pads).
-  const hits = searchProducts(text, products.values()).filter((p) => livePrices(p).length > 0 && (!got.category || got.category === p.category));
+  const hits = searchProducts(text, products.values()).filter(
+    (p) => livePrices(p).length > 0 && (!got.category || got.category === p.category || (p.category === "building" && got.category === "appliances")), // geysers are sold by hardware shops too
+  );
   if (hits.length) {
     if (got.category && getCategory(got.category)) {
       u.draft.category = got.category;
@@ -4258,7 +4299,7 @@ async function adminCommand(to: string, text: string): Promise<void> {
     case "products": {
       const list = [...products.values()];
       const lines = list.slice(-20).map((p) => `${p.id} · ${p.name}${p.photo ? "" : " (no photo)"} · ${livePrices(p).length} shops`);
-      return void (await wa.sendText(to, `🛒 *Products* (${list.length})\n${lines.join("\n") || "none yet"}\n\nAdd: send a photo with the caption *ADD Olivine cooking oil 2L* (or type it without a photo).\nChange a photo: send a photo with the caption *PHOTO PR-001*.\nSpare parts: *ADD Brake pads front Toyota Hilux 2005-2015 | carparts*`));
+      return void (await wa.sendText(to, `🛒 *Products* (${list.length})\n${lines.join("\n") || "none yet"}\n\nAdd: send a photo with the caption *ADD Olivine cooking oil 2L* (or type it without a photo).\nChange a photo: send a photo with the caption *PHOTO PR-001* (hardware: *PHOTO HW-09*).\nSpare parts: *ADD Brake pads front Toyota Hilux 2005-2015 | carparts*`));
     }
     case "add": {
       const p = addProduct(textOf_rest(text), null);

@@ -637,7 +637,7 @@ async function main(): Promise<void> {
 
     await onboard(SHOP1, "Mai Tino");
     r = await send(SHOP1, { text: "SHOP" });
-    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos[\s\S]*Phone and hardware shops answer buyers' requests/), "SHOP explains the deal: prices only, number shown, no address");
+    check(has(r, SHOP1, /List your shop's prices[\s\S]*WhatsApp number[\s\S]*never show a street address[\s\S]*we supply the product photos[\s\S]*Phone and hardware shops also answer buyers' requests[\s\S]*Only for shops with a physical store and stock/), "SHOP explains the deal (prices, number shown, no address) and says it's only for real shops");
     r = await send(SHOP1, { text: "Tino's Superette" });
     check(has(r, SHOP1, /What kind of shop/) && has(r, SHOP1, /shopkind:groceries/) && has(r, SHOP1, /shopkind:carparts/) && has(r, SHOP1, /shopkind:phones "📱 Phone shop"/), "shop picks grocery, spares or phones");
     r = await send(SHOP1, { reply: "shopkind:groceries" });
@@ -704,7 +704,7 @@ async function main(): Promise<void> {
     check(!has(r, CUSTOMER, /Brake pads/), "a car search doesn't show spare-part prices");
     await send(CUSTOMER, { text: "MENU" });
     r = await send(ADMIN, { text: "STATS" });
-    check(has(r, ADMIN, /Products: 4 \(1 without a photo\)/) && has(r, ADMIN, /Shops: 2/), "STATS counts products and shops");
+    check(has(r, ADMIN, /Products: 43 \(29 without a photo\)/) && has(r, ADMIN, /Shops: 2/), "STATS counts products and shops");
     await send(ADMIN, { text: "MENU" });
 
     // ---- phone shops: one list (no photos), 1 credit for a number, Ask all shops
@@ -737,12 +737,21 @@ async function main(): Promise<void> {
       r = await send(SHOP5, { image: "media-34" }, 700);
       check(has(r, ADMIN, /BuildRight Hardware \(Hardware shop\)/), "hardware shop application reaches the admin");
       r = await send(ADMIN, { reply: `shop:ok:${SHOP5}` });
-      check(has(r, SHOP5, /How it works for hardware shops[\s\S]*doors & building supply/) && !has(r, SHOP5, /Your price list/), "approved hardware shop gets requests, not a price list");
+      check(has(r, SHOP5, /Two ways buyers find you[\s\S]*Your price list[\s\S]*Requests/) && has(r, SHOP5, /Your price list\* \(39 products\)/), "approved hardware shop: price list (39 items) and requests, both explained");
+      check(has(r, SHOP5, /^PPC Surebuild cement 50kg =\nMidlands Portland Cement 50kg =\nRiver sand \(per tonne\) =/m), "the hardware list starts with cement and sand, in the agreed order, per tonne");
       await send(SHOP5, { text: "MENU" });
       await send(CUSTOMER, { text: "MENU" });
       await send(CUSTOMER, { text: "cement 50kg" });
       r = await send(CUSTOMER, { reply: "qb:skip" });
       check(has(r, CUSTOMER, /shopc:263789999999:N-\d+ "BuildRight Hardware" – Bulawayo suburbs/) && has(r, CUSTOMER, /askshops:N-/), "a cement search lists the hardware shop with Ask all shops");
+      await send(CUSTOMER, { text: "MENU" });
+      r = await send(SHOP5, { text: "PPC Surebuild cement 50kg = 9.50\nRiver sand (per tonne) = 22\nWheelbarrow = 45" });
+      check(has(r, SHOP5, /3 prices? (?:updated|saved|live)|Prices saved|updated 3/i), "the hardware shop sends prices by filling in the list");
+      r = await send(CUSTOMER, { text: "PPC cement 50kg" });
+      check(has(r, CUSTOMER, /PPC Surebuild cement 50kg[\s\S]*\$9\.50\* · BuildRight Hardware/) && has(r, CUSTOMER, /hw-01\.jpg/), "a cement search now compares the shop's price, with the product photo");
+      await send(CUSTOMER, { text: "MENU" });
+      r = await send(CUSTOMER, { text: "wheelbarrow price" });
+      check(has(r, CUSTOMER, /Wheelbarrow[\s\S]*\$45\.00\* · BuildRight Hardware/) && !has(r, CUSTOMER, /hw-33/), "an item without a photo is still compared by price");
       await send(CUSTOMER, { text: "MENU" });
       await send(ADMIN, { text: "GRANT 0771234567 3" });
       await send(CUSTOMER, { text: "MENU" });
