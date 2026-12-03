@@ -461,3 +461,7 @@ test("catering & hire: hiring for an event goes to Events, catering & hire; buyi
 test("'ukugebha umgodi' goes to borehole drillers (Zolile, 3 Dec)", () => {
   for (const t of ["ukugebha umgodi", "ngifuna ukugebha umgodi eGwanda", "sidinga umuntu wokugebha umgodi wamanzi"]) assert.equal(guessCategory(t), "borehole", t);
 });
+
+test("'fuel saver' is a small car in Zimbabwe: Cars & bakkies", () => {
+  for (const t of ["looking for a fuel saver", "fuelsaver under $4000", "ndirikutsvaga fuel saver", "toyota vitz", "mazda demio 2012"]) assert.equal(guessCategory(t), "cars", t);
+});
