@@ -45,6 +45,8 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   };
   if (t.includes("listing for sale") && t.includes("defy fridge")) return answer("find", "appliances", "fridge");
   if (t.includes("listing for sale") && t.includes("wholesale")) return answer("find", "groceries", "groceries", { shop: true });
+  if (t.includes("dining table with 6 chairs, good condition")) return answer("offer", "furniture", "Dining table with 6 chairs", { budget_usd: 120, condition: "good" });
+  if (t.includes("2-seater couch, $80")) return answer("offer", "furniture", "2-seater couch", { budget_usd: 80, condition: "good" });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
   if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
   if (t.includes("mbheda")) return answer("find", "furniture", "double bed", { budget_usd: 150, when: "week" });
@@ -198,11 +200,15 @@ async function onboard(phone: string, name: string, role: "buy" | "sell" = "buy"
   check(has(r, phone, /You have 3 free credits/), `${name}: 3 free credits on sign-up`);
   check(has(r, phone, /role:buy/) && has(r, phone, /role:sell/) && has(r, phone, /role:shop "🏪 I own a shop"/), `${name}: asked: buying, selling or own a shop`);
   r = await send(phone, { reply: role === "buy" ? "role:buy" : "role:sell" });
+  if (role !== "buy") {
+    check(has(r, phone, /What are you selling or offering\?\* Type it in one message/) && has(r, phone, /qlsteps "Step by step"/), `${name}: 'I'm selling' offers the one-message listing (or step by step)`);
+    r = await send(phone, { reply: "qlsteps" }); // the step-by-step path still works (and keeps the profile-first checks below)
+  }
   if (role === "buy") {
     check(has(r, phone, /What are you looking for\? Say it all in \*one message\*/) && !has(r, phone, /Step 1 of 3/), `${name}: buyers go straight to a one-message search (no profile needed)`);
     return send(phone, { text: "MENU" });
   }
-  check(has(r, phone, /quick profile, so buyers know who they're dealing with/) && has(r, phone, /Step 1 of 3/) && has(r, phone, /prof:usename/), `${name}: sellers start a profile`);
+  check(has(r, phone, /Before you list, let's set up your profile/) && has(r, phone, /Step 1 of 3/) && has(r, phone, /prof:usename/), `${name}: sellers start a profile`);
   r = await send(phone, { reply: "prof:usename" });
   check(has(r, phone, /Step 2 of 3/), `${name}: profile asks about them`);
   r = await send(phone, { text: "short" });
@@ -338,6 +344,7 @@ async function main(): Promise<void> {
     check(has(r, ADMIN, /Nobody found yet[\s\S]*looking%20for%20medicine%20on%20Scoutly/) && !has(r, ADMIN, /text=[^\s]*Panado/), "a medicine request's forward link never names the medicine");
     await send(BUYER2, { text: "MENU" });
     r = await send(BUYER2, { reply: "menu:sell" });
+    r = await send(BUYER2, { reply: "qlsteps" });
     check(has(r, BUYER2, /Before you list, let's set up your profile/) && has(r, BUYER2, /Step 1 of 3/), "a buyer with no profile is asked for one before selling");
     await send(BUYER2, { reply: "prof:usename" });
     await send(BUYER2, { text: "Nurse in Bulawayo, selling a few things at home." });
@@ -361,6 +368,7 @@ async function main(): Promise<void> {
 
     await onboard(PROVIDER, "Joe", "sell");
     await send(PROVIDER, { reply: "menu:sell" });
+    await send(PROVIDER, { reply: "qlsteps" });
     r = await send(PROVIDER, { reply: "kind:item" });
     check(has(r, PROVIDER, /cat:appliances/), "seller picks an item category");
     await send(PROVIDER, { reply: "cat:appliances" });
@@ -398,6 +406,7 @@ async function main(): Promise<void> {
 
     // ---- Joe also offers painting; a buyer posts a dated painting job and compares quotes
     await send(PROVIDER, { reply: "menu:sell" });
+    await send(PROVIDER, { reply: "qlsteps" });
     await send(PROVIDER, { reply: "kind:service" });
     await send(PROVIDER, { reply: "cat:painting" });
     await send(PROVIDER, { text: "Painter. Interior and exterior, Dulux, fix and supply." });
@@ -417,6 +426,7 @@ async function main(): Promise<void> {
 
     // ---- "Something else" is a catch-all: an unrelated job must never reach a provider listed there
     await send(PROVIDER, { reply: "menu:sell" });
+    await send(PROVIDER, { reply: "qlsteps" });
     r = await send(PROVIDER, { reply: "kind:service" });
     check(has(r, PROVIDER, /catpage:1 "➕ More"/) && !has(r, PROVIDER, /cat:borehole/), "11 services: the list shows 9 plus More");
     r = await send(PROVIDER, { reply: "catpage:1" });
@@ -570,6 +580,7 @@ async function main(): Promise<void> {
     // ---- Selling a car: year required, mileage asked, at least 1 photo required
     await send(PROVIDER, { text: "MENU" });
     await send(PROVIDER, { reply: "menu:sell" });
+    await send(PROVIDER, { reply: "qlsteps" });
     await send(PROVIDER, { reply: "kind:item" });
     r = await send(PROVIDER, { reply: "cat:cars" });
     check(has(r, PROVIDER, /year, make and model/), "car listing asks for year, make and model");
@@ -595,6 +606,7 @@ async function main(): Promise<void> {
     // ---- An item with no photo gets a tidy category card, and badges talk about the seller
     await send(PROVIDER, { text: "MENU" });
     await send(PROVIDER, { reply: "menu:sell" });
+    await send(PROVIDER, { reply: "qlsteps" });
     await send(PROVIDER, { reply: "kind:item" });
     await send(PROVIDER, { reply: "cat:furniture" });
     await send(PROVIDER, { text: "Three seater sofa, grey" });
@@ -998,9 +1010,9 @@ async function main(): Promise<void> {
       check(has(n, ADMIN, /looking%20for%20second-hand%20fridge\./), "the forward link to sellers uses the plain-English item");
       await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "ndinogadzira mota dzese" });
-      check(has(n, NEW2, /Do you want to \*offer\* this/), "Haiku spots an offer in Shona and asks");
-      n = await send(NEW2, { reply: "offer:no" });
-      check(!has(n, NEW2, /Do you want to \*offer\*/), "'No, I'm looking' searches without asking again");
+      check(has(n, NEW2, /\*Your listing\*[\s\S]*Mechanic/) && has(n, NEW2, /ql:post "✅ Post it"/), "Haiku spots an offer in Shona: straight to a ready listing");
+      n = await send(NEW2, { reply: "ql:cancel" });
+      check(has(n, NEW2, /nothing was listed/), "Cancel lists nothing");
       await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "makadii zvenyu" });
       check(has(n, NEW2, /Tell me what you're looking for/), "a greeting Haiku recognises isn't posted");
@@ -1042,19 +1054,30 @@ async function main(): Promise<void> {
       const CATERER = "263785555577";
       await onboard(CATERER, "Nomsa");
       n = await send(CATERER, { text: "ngiphekela imitshado lemicimbi" });
-      check(has(n, CATERER, /Do you want to \*offer\* this/), "caterer (Ndebele): asked whether they're offering");
-      n = await send(CATERER, { reply: "offer:yes" });
+      check(has(n, CATERER, /\*Your listing\*[\s\S]*👤 \*Nomsa\*[\s\S]*Events, catering & hire[\s\S]*"Catering for weddings and parties in Bulawayo\."/) && has(n, CATERER, /ql:post "✅ Post it"/), "caterer (Ndebele), one message: a ready listing in the right category, described in plain English");
+      n = await send(CATERER, { reply: "ql:post" });
+      check(has(n, CATERER, /One more thing \(optional\)/) && has(n, CATERER, /menu:profile "🪪 Add my profile"/), "posted with no profile; the profile is offered after (optional)");
+      check(!has(n, CATERER, /Step 1 of 3/), "no profile steps before posting");
+      n = await send(CATERER, { reply: "menu:profile" });
       n = await send(CATERER, { reply: "prof:usename" });
       check(has(n, CATERER, /From what you told us, how about:\n_Catering for weddings and parties in Bulawayo\._/) && has(n, CATERER, /prof:aboutai "✅ Use this"/), "profile: Haiku's suggested line, one tap to use it");
       n = await send(CATERER, { reply: "prof:aboutai" });
       check(has(n, CATERER, /Step 3 of 3/), "the suggestion is used; on to the photo");
       await send(CATERER, { image: "media-77" }, 700);
-      n = await send(CATERER, { reply: "prof:ok" });
-      check(has(n, CATERER, /We'll list you under \*Events, catering & hire\*[\s\S]*Is that right\?/) && !has(n, CATERER, /kind:service/), "listing: Haiku's category is offered for one tap (no item/service or category lists)");
-      n = await send(CATERER, { reply: "offcat:yes" });
-      check(has(n, CATERER, /How about:\n_Catering for weddings and parties in Bulawayo\._/), "service description: same suggestion, one tap");
-      n = await send(CATERER, { reply: "desc:ai" });
-      check(has(n, CATERER, /price/i), "on to the price: name, about, category and description took 4 taps");
+      await send(CATERER, { reply: "prof:ok" });
+      await send(CATERER, { text: "MENU" });
+
+      // ---- one-message item listing: text + one photo + Post it
+      n = await send(CATERER, { text: "Selling my dining table with 6 chairs, good condition, $120" });
+      check(has(n, CATERER, /What's your price|Send \*one clear photo\* of your Dining table with 6 chairs/) && !has(n, CATERER, /Which category|kind:item/), "an item for sale in one message: no menus, straight to the photo");
+      n = await send(CATERER, { image: "media-79" }, 700);
+      check(has(n, CATERER, /\[photo [a-f0-9-]{36}\.jpg\] \*Your listing\*[\s\S]*🏷️ \*Dining table with 6 chairs\*[\s\S]*\$120 · Pre-loved · good[\s\S]*Furniture & household/), "one photo → the preview with the photo, price, condition and category");
+      n = await send(CATERER, { reply: "ql:post" });
+      check(has(n, CATERER, /live|listed/i) && !has(n, CATERER, /One more thing/), "posted in 3 steps (a seller with a profile isn't asked again)");
+      await send(CATERER, { text: "MENU" });
+      n = await send(CATERER, { image: "media-80", caption: "2-seater couch, $80" }, 700);
+      check(has(n, CATERER, /\*Your listing\*[\s\S]*2-seater couch[\s\S]*\$80 · Pre-loved/), "a photo with a caption becomes a ready listing in one go");
+      n = await send(CATERER, { reply: "ql:cancel" });
       await send(CATERER, { text: "MENU" });
       n = await send(BUYER2, { text: "plates for hire this Saturday" });
       check(has(n, BUYER2, /event, catering and hire providers|Events, catering & hire/), "'plates for hire' goes to Events, catering & hire");
@@ -1064,6 +1087,7 @@ async function main(): Promise<void> {
       const listItem = async (cat: string, title: string): Promise<Sent[]> => {
         await send(CATERER, { text: "MENU" });
         await send(CATERER, { reply: "menu:sell" });
+        await send(CATERER, { reply: "qlsteps" });
         await send(CATERER, { reply: "kind:item" });
         await send(CATERER, { reply: `cat:${cat}` });
         await send(CATERER, { text: title });

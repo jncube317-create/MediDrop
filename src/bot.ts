@@ -57,7 +57,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
-import { readMessage, aiUsage, type AiCategory } from "./ai";
+import { readMessage, aiUsage, type AiCategory, type AiRead } from "./ai";
 import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord } from "./parse";
 import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
@@ -74,7 +74,7 @@ export type Incoming =
 type Mode = "find" | "sell" | "ad";
 
 type Step =
-  | "OFFER_CHECK" | "OFFER_CAT"
+  | "OFFER_CHECK" | "OFFER_CAT" | "QL_TEXT" | "QL_PRICE" | "QL_PHOTO" | "QL_CONFIRM"
   | "ASK_CONSENT" | "ASK_NAME" | "ASK_CITY" | "ASK_ROLE"
   | "PROF_NAME" | "PROF_ABOUT" | "PROF_PHOTO" | "PROF_CONFIRM"
   | "MENU"
@@ -111,6 +111,7 @@ interface Draft {
   editing?: string; // need being changed from the results (closed and re-run)
   budgetAsked?: boolean; // the one quick budget question was already asked for this search
   understood?: boolean;
+  quick?: boolean; // one-message listing (Zolile, 3 Dec)
 }
 
 /** What buyers see about a seller or service provider. */
@@ -691,6 +692,10 @@ async function conversation(m: Incoming): Promise<void> {
     return askShopDetails(u);
   }
   if (u.step === "ASK_ROLE") {
+    if (id === "role:sell") {
+      track("role_chosen", to, { role: "seller" });
+      return askQuickListing(u);
+    }
     const next = id === "role:buy" ? "find" : id === "role:sell" ? "sell" : id === "role:both" ? "menu" : null;
     if (next === "find") {
       track("role_chosen", to, { role: "buyer" });
@@ -742,6 +747,8 @@ async function conversation(m: Incoming): Promise<void> {
     if (u.step === "SHOP_PHOTO") return addShopPhoto(u, m.mediaId);
     if (u.step === "SELL_PHOTOS") return addListingPhoto(u, m.mediaId);
     if (u.step === "AD_PHOTO") return addAdPhoto(u, m.mediaId);
+    if (u.step === "QL_PHOTO") return quickPhoto(u, m.mediaId);
+    if (u.city && u.name) return photoToListing(u, m.mediaId, m.caption ?? "");
     return void (await wa.sendText(to, "Nice photo! To show it to buyers, list your item: type MENU → Sell or offer."));
   }
 
@@ -852,7 +859,7 @@ async function conversation(m: Incoming): Promise<void> {
       case "menu:market":
         return showMarket(u, false);
       case "menu:sell":
-        return startSell(u);
+        return askQuickListing(u);
       case "menu:posts":
         return showPosts(u);
       case "menu:profile":
@@ -991,6 +998,45 @@ async function conversation(m: Incoming): Promise<void> {
     }
 
     // ---- find
+    // ---- one-message listing
+    case "QL_TEXT": {
+      if (id === "qlsteps") return startSell(u);
+      if (text.length < 3) return didntGetThat(u);
+      if (await refusedAsBanned(u, text)) return;
+      const photos = u.draft.photos ?? [];
+      const read = await readMessage(text, aiCategories(), CITIES);
+      if (read && (await startQuickListing(u, text, read, photos[0]))) return;
+      await wa.sendText(to, "Let's do it step by step.");
+      return startSell(u);
+    }
+    case "QL_PRICE": {
+      const cents = parseDollars(text);
+      if (cents === null) return void (await wa.sendText(to, "Type the price in US dollars, e.g. *120*."));
+      u.draft.priceCents = cents;
+      return quickNext(u);
+    }
+    case "QL_PHOTO": {
+      if (id === "ql:nophoto" && !PHOTO_REQUIRED.has(u.draft.category ?? "")) return quickPreview(u);
+      return void (await wa.sendText(to, "📷 Send one photo (tap 📎 or 📷)."));
+    }
+    case "QL_CONFIRM": {
+      if (id === "ql:post") {
+        u.draft.nationwide = u.draft.nationwide ?? false;
+        const hadProfile = Boolean(u.profile);
+        const hint = u.offerHint;
+        await createListing(u);
+        if (!hadProfile && hint) u.offerHint = { ...hint, at: Date.now() }; // so "My profile" can suggest their about line
+        if (!hadProfile)
+          await wa.sendButtons(to, `🪪 *One more thing (optional):* add your photo and a line about you. Buyers trust sellers with a face, so you get more replies.`, [{ id: "menu:profile", title: "🪪 Add my profile" }]);
+        return;
+      }
+      if (id === "ql:edit") {
+        track("quick_listing_edit", to, {});
+        return u.draft.kind === "item" ? askSellTitle(u) : askSellDesc(u);
+      }
+      if (id === "ql:cancel") return showMenu(u, "Okay, nothing was listed.");
+      return didntGetThat(u);
+    }
     case "OFFER_CAT": {
       if (id === "offcat:yes" && u.draft.category) {
         track("offer_category_confirmed", u.phone, { category: u.draft.category });
@@ -1270,7 +1316,7 @@ async function askRole(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendButtons(
       u.phone,
-      `Welcome to ${env.APP_NAME}, ${u.name} 👋 🎁 You have ${WELCOME_CREDITS} free credits.\n\nWhat brings you here?\n\n🔎 *Buying:* tell us what you need and see who's selling it.\n🏷️ *Selling:* list items or services once and buyers come to you.\n🏪 *Shop owner:* send your prices and shoppers comparing prices find you.`,
+      `Welcome to ${env.APP_NAME}, ${u.name} 👋 🎁 You have ${WELCOME_CREDITS} free credits.\n\nWhat brings you here?\n\n🔎 *Buying:* tell us what you need and see who's selling it.\n🏷️ *Selling:* list items or services once and buyers come to you.\n🏪 *Shop owner:* send your prices and shoppers comparing prices find you.\n\n${QUICK_HINT}`,
       [
         { id: "role:buy", title: "🔎 I'm buying" },
         { id: "role:sell", title: "🏷️ I'm selling" },
@@ -1312,10 +1358,12 @@ async function finishSignup(u: User): Promise<void> {
     u.step = "MENU";
     return quickFind(u, ask);
   }
-  if (intent === "sell") {
+  if (intent === "sell" && ask) {
     track("role_chosen", u.phone, { role: "seller" });
-    await wa.sendText(u.phone, credit);
-    return startProfile(u, "To sell, you need a quick profile, so buyers know who they're dealing with before swapping numbers. It takes 1 minute.", "sell");
+    if (await refusedAsBanned(u, ask)) return;
+    await wa.sendText(u.phone, `${credit}\n\nNow, your listing 👇`);
+    u.step = "MENU";
+    return quickFind(u, ask);
   }
   if (intent === "shop") {
     track("role_chosen", u.phone, { role: "shop" });
@@ -2234,7 +2282,7 @@ async function showMenu(u: User, greeting: string): Promise<void> {
   await prompt(u, () =>
     wa.sendList(
       u.phone,
-      `${greeting}\n\nWhat would you like to do? You can also just type what you're looking for.`,
+      `${greeting}\n\nWhat would you like to do? You can also just type what you're looking for.\n\n${QUICK_HINT}`,
       "Choose",
       [
         { id: "menu:find", title: "🔎 Find something", description: "Tell us what you need. We'll show you who has it." },
@@ -2330,6 +2378,112 @@ const ABOUT_SCOUTLY = /\b(?:how (?:does|do|can) (?:this|it|scoutly|you)(?: \w+)?
 const NOT_A_REQUEST = /^(?:photo|picture|pic|image|main menu|menu|stats?|statd|test|testing|ok|okay|yes|no|thanks|thank you|hi|hello|hey|start|help|\?+)[\s.!]*$/i;
 /** "Groceries" alone is too broad to match anything. */
 const TOO_VAGUE = /^(?:groceries|grocery|grocerys|food|shopping|stuff|things|items?|something|anything|products?|goods)$/i;
+
+// ---------------------------------------------------------------- one-message listing (Zolile, 3 Dec)
+// "Selling my Defy fridge 250L, good, $120" → Haiku reads it → price (if missing) → 1 photo → ✅ Post it.
+// The profile comes after the first listing (optional), not before.
+
+const QUICK_HINT = "💡 *Selling?* Just type it in one message, e.g. _Selling my 2-seater couch, $80_, and send a photo.";
+
+async function askQuickListing(u: User): Promise<void> {
+  if (activeListingsOf(u.phone).length >= MAX_ACTIVE_LISTINGS) return startSell(u); // explains the limit
+  u.step = "QL_TEXT";
+  u.draft = { mode: "sell", photos: u.draft.photos ?? [] };
+  await prompt(u, () =>
+    wa.sendButtons(
+      u.phone,
+      `🏷️ *What are you selling or offering?* Type it in one message:\n\n• _Selling my Defy fridge 250L, good condition, $120_\n• _I do plumbing in Bulawayo, from $20_\n\nWe'll set up the listing for you.`,
+      [{ id: "qlsteps", title: "Step by step" }],
+    ),
+  );
+}
+
+/** Haiku read it as an offer: fill the listing in. False = couldn't (no category), so the old way carries on. */
+async function startQuickListing(u: User, text: string, read: AiRead, photo?: string): Promise<boolean> {
+  const cat = read.category ? getCategory(read.category) : undefined;
+  if (!cat || (cat.key === "pharmacy" && !u.pharmacy) || !u.city) return false;
+  if (activeListingsOf(u.phone).length >= MAX_ACTIVE_LISTINGS) {
+    await startSell(u); // explains the limit
+    return true;
+  }
+  const isItem = cat.kind === "item";
+  u.offerHint = { category: cat.key, about: read.about, text, at: Date.now() }; // used if they add a profile next
+  u.draft = {
+    mode: "sell",
+    quick: true,
+    kind: cat.kind,
+    category: cat.key,
+    title: isItem ? fit(read.item ?? subjectOf(text), 60) : undefined,
+    text: clean(isItem ? text : read.about ?? text, 300), // services: Haiku's plain one-liner reads better than "ngiphekela…"
+    priceCents: isItem ? read.budgetCents ?? null : null,
+    priceText: !isItem && read.budgetCents ? `From ${dollars(read.budgetCents)}` : null,
+    condition: isItem ? read.condition ?? "good" : null,
+    photos: photo ? [photo] : [],
+    nationwide: false,
+  };
+  track("quick_listing_started", u.phone, { category: cat.key, kind: cat.kind, price: Boolean(u.draft.priceCents ?? read.budgetCents), photo: Boolean(photo) });
+  await quickNext(u);
+  return true;
+}
+
+async function quickNext(u: User): Promise<void> {
+  const d = u.draft;
+  if (d.kind === "item" && d.priceCents == null) {
+    u.step = "QL_PRICE";
+    return prompt(u, () => wa.sendText(u.phone, `💵 What's your price for the *${d.title}*, in US dollars? e.g. *120*`));
+  }
+  if (d.kind === "item" && !d.photos?.length) {
+    u.step = "QL_PHOTO";
+    const required = PHOTO_REQUIRED.has(d.category ?? "");
+    return prompt(u, () =>
+      required
+        ? wa.sendText(u.phone, `📷 Send *one clear photo* of your ${d.title}: daylight, the whole item, plain background.`)
+        : wa.sendButtons(u.phone, `📷 Send *one clear photo* of your ${d.title}: daylight, the whole item, plain background.\n\nListings with a photo get far more buyers.`, [{ id: "ql:nophoto", title: "No photo" }]),
+    );
+  }
+  return quickPreview(u);
+}
+
+async function quickPhoto(u: User, mediaId: string): Promise<void> {
+  const link = await savePhoto(mediaId);
+  if (!link) return void (await wa.sendText(u.phone, "Sorry, that photo didn't come through. Please send it again."));
+  u.draft.photos = [...(u.draft.photos ?? []), link].slice(0, 3);
+  return quickPreview(u);
+}
+
+async function quickPreview(u: User): Promise<void> {
+  u.step = "QL_CONFIRM";
+  const d = u.draft;
+  const isItem = d.kind === "item";
+  const price = isItem ? dollars(d.priceCents ?? 0) : d.priceText ?? "Price on request";
+  await prompt(u, () =>
+    wa.sendButtons(
+      u.phone,
+      `*Your listing*\n\n${isItem ? `🏷️ *${d.title}*` : `👤 *${u.name}*`}\n💵 ${price}${isItem && d.condition ? ` · ${CONDITION_LABEL[d.condition]}` : ""}\n📂 ${catName(d.category ?? "")}\n📍 ${cityName(u.city)}${d.text ? `\n"${fit(d.text, 160)}"` : ""}\n\nPost it?`,
+      [
+        { id: "ql:post", title: "✅ Post it" },
+        { id: "ql:edit", title: "✏️ Change" },
+        { id: "ql:cancel", title: "Cancel" },
+      ],
+      d.photos?.[0] ? { imageUrl: d.photos[0] } : {},
+    ),
+  );
+}
+
+/** A photo sent outside a flow: with a caption, it becomes a listing; without one, we ask what it is. */
+async function photoToListing(u: User, mediaId: string, caption: string): Promise<void> {
+  const link = await savePhoto(mediaId);
+  if (!link) return void (await wa.sendText(u.phone, "Sorry, that photo didn't come through. Please send it again."));
+  const words = clean(caption, 300);
+  if (words.length >= 3) {
+    if (await refusedAsBanned(u, words)) return;
+    const read = await readMessage(`Selling: ${words}`, aiCategories(), CITIES);
+    if (read && (await startQuickListing(u, words, read, link))) return;
+  }
+  u.step = "QL_TEXT";
+  u.draft = { mode: "sell", photos: [link] };
+  await wa.sendText(u.phone, `📸 Nice photo! What are you selling? Type it in one message, e.g. _2-seater couch, good condition, $80_.`);
+}
 
 async function askOffer(u: User, text: string, hint?: { category: string | null; about: string | null }): Promise<void> {
   u.step = "OFFER_CHECK";
@@ -2437,6 +2591,7 @@ async function quickFind(u: User, raw: string, opts: { skipChecks?: boolean } = 
     case "greeting":
       return read.reply ? aiAnswer(u, read.reply) : notARequest(u);
     case "offer":
+      if (await startQuickListing(u, text, read)) return;
       return askOffer(u, text, { category: read.category, about: read.about });
     case "vague":
       return askWhichItems(u, read.category ?? undefined, read.reply ?? undefined);

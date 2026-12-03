@@ -14,6 +14,7 @@ export interface AiRead {
   reply: string | null; // a short answer in their language (questions, greetings, vague, unclear only)
   about: string | null; // offers only: a suggested one-line profile description, from what they said
   shop: boolean; // they describe a shop, store or wholesaler selling many different products
+  condition: "new" | "good" | "used" | null; // offers of items: new, pre-loved good, pre-loved used
 }
 
 export const INTENTS: AiIntent[] = ["find", "offer", "question", "greeting", "vague", "unclear"];
@@ -40,5 +41,6 @@ export function cleanRead(input: Record<string, unknown>, keys: string[], townKe
     const a = input.about.replace(/\s+/g, " ").trim();
     if (a.length >= 15 && a.length <= 160 && !/https?:|www\.|wa\.me|@\w+\.|\d{6,}/i.test(a.replace(/[\s-]/g, ""))) about = a;
   }
-  return { intent, category, item, budgetCents, city, when, reply, about, shop: input.shop === true };
+  const condition = input.condition === "new" || input.condition === "good" || input.condition === "used" ? input.condition : null;
+  return { intent, category, item, budgetCents, city, when, reply, about, shop: input.shop === true, condition };
 }
