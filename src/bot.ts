@@ -2819,7 +2819,8 @@ async function checkListing(l: Listing, tellOwner: boolean): Promise<void> {
   l.aiChecked = true;
   const from = l.category;
   const to = read.category;
-  if (to && to !== from && to !== "other" && getCategory(to)?.kind === l.kind) {
+  const alreadyThere = [...listings.values()].some((x) => x.id !== l.id && x.owner === l.owner && x.active && x.category === to);
+  if (to && to !== from && to !== "other" && getCategory(to)?.kind === l.kind && !alreadyThere) {
     l.category = to;
     if (l.kind === "service" && l.title.endsWith(` · ${catName(from)}`)) l.title = l.title.replace(` · ${catName(from)}`, ` · ${catName(to)}`);
     track("listing_auto_moved", l.owner, { id: l.id, from, to });
