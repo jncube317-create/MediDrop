@@ -41,8 +41,10 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   const t = String(p.messages[0]?.content ?? "").toLowerCase();
   const answer = (intent: string, category: string | null, item: string | null, more: Record<string, unknown> = {}) => {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category: category ?? "none", item: item ?? "", budget_usd: 0, town: "none", when: "flexible", reply: "", ...more } }] }));
+    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category: category ?? "none", item: item ?? "", budget_usd: 0, town: "none", when: "flexible", reply: "", about: "", shop: false, ...more } }] }));
   };
+  if (t.includes("listing for sale") && t.includes("defy fridge")) return answer("find", "appliances", "fridge");
+  if (t.includes("listing for sale") && t.includes("wholesale")) return answer("find", "groceries", "groceries", { shop: true });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
   if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
   if (t.includes("mbheda")) return answer("find", "furniture", "double bed", { budget_usd: 150, when: "week" });
@@ -1016,6 +1018,7 @@ async function main(): Promise<void> {
       check(!has(n, NEW2, /What's your budget|budget\?/i) && has(n, NEW2, /up to \$120/), "a budget read from the message skips the budget question (fewer messages)");
       await send(NEW2, { text: "MENU" });
       check(/1 credit = 1 number swap/.test(aiLastSystem), "the AI is only given Scoutly's own help text as facts");
+      check(/always say they get 3 free credits/.test(aiLastSystem) && /\$1 = 2 credits · \$3 = 7 credits · \$5 = 13 credits/.test(aiLastSystem), "cost questions: the AI must mention the 3 free credits and the credit prices");
       n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
       check(has(n, NEW2, /Kutsvaga uye kuisa zvinhu ndekwemahara/) && has(n, NEW2, /Talk to a person/), "a question gets a short answer in their language, plus Find / Sell / Talk to a person");
       n = await send(NEW2, { text: "ngicela usizo" });
@@ -1047,6 +1050,29 @@ async function main(): Promise<void> {
       n = await send(BUYER2, { text: "plates for hire this Saturday" });
       check(has(n, BUYER2, /event, catering and hire providers|Events, catering & hire/), "'plates for hire' goes to Events, catering & hire");
       await send(BUYER2, { text: "MENU" });
+
+      // ---- Haiku checks each new listing: wrong category moved; a shop is invited to apply as a shop
+      const listItem = async (cat: string, title: string): Promise<Sent[]> => {
+        await send(CATERER, { text: "MENU" });
+        await send(CATERER, { reply: "menu:sell" });
+        await send(CATERER, { reply: "kind:item" });
+        await send(CATERER, { reply: `cat:${cat}` });
+        await send(CATERER, { text: title });
+        await send(CATERER, { reply: "desc:skip" });
+        await send(CATERER, { reply: "cond:good" });
+        await send(CATERER, { text: "120" });
+        await send(CATERER, { image: "media-78" }, 700);
+        await send(CATERER, { reply: "photos:done" });
+        await send(CATERER, { reply: "cover:all" });
+        return send(CATERER, { reply: "list:post" });
+      };
+      n = await listItem("furniture", "Defy fridge 250L, works well");
+      check(has(n, CATERER, /We've put your listing \*Defy fridge 250L, works well\* under \*Fridges & appliances\* instead of Furniture & household/), "a fridge listed under Furniture is moved to Fridges & appliances, and the seller is told");
+      check(has(n, ADMIN, /AI moved O-\d+ "Defy fridge[\s\S]*Undo: MOVE O-\d+ furniture/), "the admin is told, with the MOVE command to undo it");
+      n = await listItem("groceries", "Wholesale groceries: rice, oil, sugar, mealie meal");
+      check(has(n, CATERER, /It sounds like you run a shop[\s\S]*Type \*SHOP\* to apply/), "a listing that sounds like a shop invites them to apply as a shop");
+      check(has(n, ADMIN, /looks like a shop/), "the admin is told it looks like a shop");
+      await send(CATERER, { text: "MENU" });
 
       // ---- nobody selling a bed: carpenters who can make one get it as a job
       await send(BUYER2, { text: "MENU" });

@@ -435,7 +435,7 @@ test("admin-added words: count like built-in ones; a word two service categories
 test("AI answers are only trusted when they fit (known intent, real category, short item)", async () => {
   const { cleanRead } = await import("../src/aisort");
   const keys = ["appliances", "mechanic"];
-  assert.deepEqual(cleanRead({ intent: "find", category: "appliances", item: "second-hand fridge", budget_usd: 150, town: "byo", when: "week", reply: "hi" }, keys, ["byo"], true), { intent: "find", category: "appliances", item: "second-hand fridge", budgetCents: 15_000, city: "byo", when: "week", reply: null, about: null }, "find never carries a reply");
+  assert.deepEqual(cleanRead({ intent: "find", category: "appliances", item: "second-hand fridge", budget_usd: 150, town: "byo", when: "week", reply: "hi" }, keys, ["byo"], true), { intent: "find", category: "appliances", item: "second-hand fridge", budgetCents: 15_000, city: "byo", when: "week", reply: null, about: null, shop: false }, "find never carries a reply");
   assert.equal(cleanRead({ intent: "offer", category: "appliances", about: "Fridge repairs and regassing in Bulawayo." }, keys)?.about, "Fridge repairs and regassing in Bulawayo.", "offers carry a suggested profile line");
   assert.equal(cleanRead({ intent: "find", about: "Fridge repairs and regassing in Bulawayo." }, keys)?.about, null, "only offers carry one");
   assert.equal(cleanRead({ intent: "offer", about: "Call me on 0771234567 for repairs" }, keys)?.about, null, "never a phone number in it");

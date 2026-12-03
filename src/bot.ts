@@ -119,6 +119,7 @@ interface Profile {
 
 interface User {
   aiReplies?: { day: string; n: number }; // AI answers today (capped per person)
+  shopInvitedAt?: number; // Haiku thought their listing looks like a shop; invited once
   offerHint?: { category: string | null; about: string | null; text: string; at: number }; // from "I do catering": Haiku's category and profile line, used once while they list
   phone: string;
   name: string | null;
@@ -189,6 +190,7 @@ interface ShopAsk {
 }
 
 interface Listing {
+  aiChecked?: boolean; // Haiku has checked its category once
   id: string;
   owner: string;
   kind: Kind;
@@ -354,6 +356,7 @@ export async function initState(): Promise<void> {
     withdrawUnrelatedLeads();
     void closeMercuryPost();
     void listWallace();
+    void checkOldListings();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
     // Keep the free Supabase project awake: it pauses after a quiet week. A tiny write every 6 hours.
@@ -2187,6 +2190,7 @@ async function sendCards(phone: string, intro: string, cards: CarouselCard[], ro
 async function showMenu(u: User, greeting: string): Promise<void> {
   u.step = "MENU";
   u.draft = {};
+  u.offerHint = undefined; // the "I do catering" shortcut only applies to the listing started from it
   await prompt(u, () =>
     wa.sendList(
       u.phone,
@@ -2799,6 +2803,44 @@ async function sendToMakers(u: User, need: Need, afterCards = false): Promise<nu
   return matches.length;
 }
 
+/**
+ * Zolile, 3 Dec: people choose seller or shop themselves; Haiku then checks each new listing.
+ * Wrong category (a fridge under Furniture) → moved, and the seller is told. Sounds like a shop → the seller is
+ * invited to apply as a shop and the admin is told. Same kind only (an item stays an item); pharmacy never.
+ */
+async function checkListing(l: Listing, tellOwner: boolean): Promise<void> {
+  if (l.aiChecked || l.category === "pharmacy" || l.sample) return;
+  const owner = users.get(l.owner);
+  const words = `${l.kind === "service" ? "" : `${l.title}. `}${l.text ?? ""}`.trim();
+  if (!owner || words.length < 3) return;
+  const cats = aiCategories().filter((c) => c.kind === l.kind && c.key !== "pharmacy");
+  const read = await readMessage(`Listing ${l.kind === "item" ? "for sale" : "of a service offered"}: ${words}`.slice(0, 400), cats, CITIES);
+  if (!read) return; // AI off or slow: try again next start-up
+  l.aiChecked = true;
+  const from = l.category;
+  const to = read.category;
+  if (to && to !== from && to !== "other" && getCategory(to)?.kind === l.kind) {
+    l.category = to;
+    if (l.kind === "service" && l.title.endsWith(` · ${catName(from)}`)) l.title = l.title.replace(` · ${catName(from)}`, ` · ${catName(to)}`);
+    track("listing_auto_moved", l.owner, { id: l.id, from, to });
+    console.log(`[LISTING] ${l.id} moved ${from} → ${to} (AI)`);
+    if (tellOwner) await tell(l.owner, `📂 We've put your listing *${fit(l.title, 50)}* under *${catName(to)}* instead of ${catName(from)}, so the right people find it.\n\nWrong? Type SUPPORT and tell us.`);
+    if (env.ADMIN_PHONE) await tell(env.ADMIN_PHONE, `📂 AI moved ${l.id} "${fit(l.title, 50)}" (${nameOf(l.owner)}) from ${catName(from)} to *${catName(to)}*. Undo: MOVE ${l.id} ${from}`);
+  }
+  if (read.shop && l.kind === "item" && !owner.shop && !owner.shopInvitedAt) {
+    owner.shopInvitedAt = Date.now();
+    track("shop_suggested", l.owner, { id: l.id });
+    if (tellOwner)
+      await tell(l.owner, `🏪 It sounds like you run a shop. Shops on ${env.APP_NAME} can send a price list, show up in price comparisons, and customers can get your number for 1 credit.\n\nWant that? Type *SHOP* to apply (free; we check and approve). Or carry on as you are.`);
+    if (env.ADMIN_PHONE) await tell(env.ADMIN_PHONE, `🏪 ${nameOf(l.owner)} (${prettyPhone(l.owner)}) looks like a shop (listing ${l.id} "${fit(l.title, 50)}"). ${tellOwner ? "They've been invited to type SHOP." : "Invite them, or approve with SHOP " + l.owner.replace(/^263/, "0")}`);
+  }
+}
+
+/** Once, at start-up: Haiku checks listings made before it was added (admin is told, sellers aren't). */
+async function checkOldListings(): Promise<void> {
+  for (const l of [...listings.values()].filter((x) => x.active && !x.aiChecked && !x.sample)) await checkListing(l, false);
+}
+
 async function sendToProviders(u: User, need: Need): Promise<void> {
   const matches = rankProviders({ ...need, kind: "service" }, [...listings.values()].filter((l) => l.kind === "service"), new Set(), LEADS_PER_NEED);
   const people = getCategory(need.category)?.people ?? "people";
@@ -3200,6 +3242,7 @@ async function createListing(u: User): Promise<void> {
   console.log(`[LISTING] ${l.id} listed (${l.category})`);
   track("listing_created", u.phone, { category: l.category, kind: l.kind, condition: l.condition, photos: l.photos.length, nationwide: l.nationwide });
   u.offerHint = undefined; // used once
+  await checkListing(l, true); // Haiku: right category? sounds like a shop?
   await wa.sendText(
     u.phone,
     `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.${l.townPrices?.length ? `\n\n💵 ${townPriceLine(l.townPrices)}\nCustomers see the price for their own town. To change it, type *PRICES* and your new prices.` : ""}\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`,
