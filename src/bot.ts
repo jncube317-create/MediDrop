@@ -356,6 +356,7 @@ export async function initState(): Promise<void> {
     withdrawUnrelatedLeads();
     void closeMercuryPost();
     void listWallace();
+    void fuelSaverFix();
     void checkOldListings();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
@@ -582,7 +583,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on]-\d|templates\b|words?\b|unword\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on0]-\d|templates\b|words?\b|unword\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -2837,6 +2838,22 @@ async function checkListing(l: Listing, tellOwner: boolean): Promise<void> {
   }
 }
 
+/**
+ * Zolile, 3 Dec: a "fuel saver" is a small car. The first AI check moved Courage's O-535 to Car parts; put it back
+ * in Cars, silently (no message to the seller), and close the admin's mistyped "MOVE 0-535 cars" post (N-1034).
+ */
+async function fuelSaverFix(): Promise<void> {
+  for (const l of listings.values()) {
+    if (l.category === "carparts" && /fuel ?-?savers?/i.test(`${l.title} ${l.text ?? ""}`)) {
+      l.category = "cars";
+      l.aiChecked = true;
+      console.log(`[LISTING] ${l.id} back to cars (fuel saver)`);
+    }
+  }
+  const typo = needs.get("N-1034");
+  if (typo && typo.status === "OPEN" && /^MOVE 0-535/i.test(typo.text)) await closeNeed(typo, "CLOSED");
+}
+
 /** Once, at start-up: Haiku checks listings made before it was added (admin is told, sellers aren't). */
 async function checkOldListings(): Promise<void> {
   for (const l of [...listings.values()].filter((x) => x.active && !x.aiChecked && !x.sample)) await checkListing(l, false);
@@ -4206,7 +4223,7 @@ async function adminCommand(to: string, text: string): Promise<void> {
     }
     case "move": {
       // MOVE O-531 appliances · MOVE N-1020 mining : put a listing or a post in the right category
-      const id = arg1.toUpperCase();
+      const id = arg1.toUpperCase().replace(/^0-/, "O-"); // "0-535" typed with a zero means O-535
       const thing = listings.get(id) ?? needs.get(id);
       const want = text.trim().replace(/^move\s+\S+\s*/i, "").trim().toLowerCase();
       const cat = findCategory(want);
