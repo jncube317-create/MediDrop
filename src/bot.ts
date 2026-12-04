@@ -1930,7 +1930,9 @@ const SHOP_KINDS: Record<ShopKind, string> = { groceries: "Grocery shop", carpar
  * photos), pay 1 credit for a shop's number, and can send their request to all of them.
  * Kind → the listing category they serve.
  */
-const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones", hardware: "building" };
+// Spares shops get requests too (Zolile, 4 Dec): like the busy spares WhatsApp groups, one message with the car,
+// engine and parts goes to every spares shop, and they reply with a price or "Not available".
+const REQUEST_KINDS: Partial<Record<ShopKind, string>> = { phones: "phones", hardware: "building", carparts: "carparts" };
 /** Shops that send a price list, and the product category their list covers. Hardware does both (price list + requests). */
 const PRICE_LIST_KINDS: Partial<Record<ShopKind, string>> = { groceries: "groceries", carparts: "carparts", hardware: "building" };
 const SHOP_CONTACT_COST = 1; // buyer pays this once per shop; the shop pays nothing
@@ -2110,11 +2112,11 @@ async function reviewShop(admin: string, phone: string, approve: boolean): Promi
       p.step = "MENU";
       await tell(
         phone,
-        `📱 *How it works for ${SHOP_KINDS[kind].toLowerCase()}s*\n\n1. People searching for ${catName(REQUEST_KINDS[kind]!).toLowerCase()} see your shop's name, area and hours.\n2. When a buyer taps *Ask all shops*, their request comes here. Reply with what you have and the price.\n3. Buyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number, then message you directly.\n\nIt's free for you. Type MENU any time.`,
+        `📱 *How it works for ${SHOP_KINDS[kind].toLowerCase()}s*\n\n1. People searching for ${catName(REQUEST_KINDS[kind]!).toLowerCase()} see your shop's name, area and hours.\n2. When a buyer taps *Ask all shops*, their request comes here. Reply with what you have and the price.\n3. ${freeSwaps ? "Buyers get your number and message you directly." : `Buyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number, then message you directly.`}\n\nIt's free for you. Type MENU any time.`,
       );
     } else {
       if (REQUEST_KINDS[kind])
-        await tell(phone, `🔨 Two ways buyers find you:\n1. *Your price list* (next message): buyers searching for these items see your price next to other shops.\n2. *Requests:* for anything not on the list, buyers can tap *Ask all shops* and their request comes here. Reply with what you have and the price.\n\nBuyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number. It's free for you.`);
+        await tell(phone, `${kind === "carparts" ? "🔧" : "🔨"} Two ways buyers find you:\n1. *Your price list* (next message): buyers searching for these items see your price next to other shops.\n2. *Requests:* for anything not on the list, buyers can tap *Ask all shops* and their request comes here. Reply with what you have and the price.\n\n${freeSwaps ? "" : `Buyers pay Scoutly ${credits(SHOP_CONTACT_COST)} to get your number. `}It's free for you.`);
       await sendPriceList(p);
     }
   } else {
@@ -2861,7 +2863,7 @@ async function createNeed(u: User): Promise<void> {
   const cat = getCategory(d.category ?? "");
   if (!cat || !d.text || !u.city) return showMenu(u, "Something went missing. Let's start again.");
   // Categories with shops (phones): one quick budget question, so sellers and shops reply with the right thing.
-  if (cat.kind === "item" && Object.values(REQUEST_KINDS).includes(cat.key) && d.budgetCents == null && !d.budgetText && !d.budgetAsked && !d.editing)
+  if (cat.kind === "item" && cat.key !== "carparts" && Object.values(REQUEST_KINDS).includes(cat.key) && d.budgetCents == null && !d.budgetText && !d.budgetAsked && !d.editing)
     return askQuickBudget(u);
   if (d.editing) {
     const old = needs.get(d.editing);
@@ -2932,6 +2934,11 @@ async function showItemCardsNow(u: User, need: Need, found: Listing[], shops: Re
   const cost = costOf(need.category);
   track(found.length || shops.length ? "cards_shown" : "post_no_match", u.phone, { category: need.category, count: found.length, shops: shops.length, sponsored: Boolean(ad) });
 
+  if (found.length === 0 && shops.length && need.category === "carparts") {
+    if (ad) await sendAdCard(u.phone, ad);
+    track("spares_auto_asked", u.phone, { shops: shops.length });
+    return askAllShops(u, need.id); // one message to the buyer: "Sent to N shops. Their replies will come here."
+  }
   if (found.length === 0 && shops.length) {
     if (ad) await sendAdCard(u.phone, ad);
     await sendShopList(u, need, shops);
@@ -3245,10 +3252,10 @@ async function askAllShops(u: User, needId: string): Promise<void> {
   for (const s of shops)
     await wa.sendButtons(
       s.phone,
-      `📣 *Buyer request · ${catName(need.category)}*\n\n"${need.text}"\n💵 Budget: ${budgetOf(need) ? `up to ${budgetOf(need)}` : "not given"}\n📍 ${cityName(need.city)}\n\nDo you have it? Reply with what you have and the price. The buyer sees your shop's name and your reply. Free for you.`,
+      `📣 *Buyer request · ${catName(need.category)}*\n\n"${need.text}"${budgetOf(need) ? `\n💵 Budget: up to ${budgetOf(need)}` : need.category === "carparts" ? "" : "\n💵 Budget: not given"}\n📍 ${cityName(need.city)}\n\nDo you have it? Tap *Reply with price* and type what you have and the price${need.category === "carparts" ? " (for several parts, a price for each)" : ""}. The buyer sees your shop's name and your reply. Free for you.`,
       [
-        { id: `sreq:yes:${need.id}`, title: "Reply with offer" },
-        { id: `sreq:no:${need.id}`, title: "Don't have it" },
+        { id: `sreq:yes:${need.id}`, title: "💵 Reply with price" },
+        { id: `sreq:no:${need.id}`, title: "❌ Not available" },
       ],
     );
 }
@@ -3266,7 +3273,7 @@ async function shopRequestAnswer(u: User, needId: string, yes: boolean): Promise
   u.offerNeedId = need.id;
   u.step = "SHOP_OFFER";
   await prompt(u, () =>
-    wa.sendText(u.phone, `💬 Type what you have and the price in *one message*.\n\nFor example: _Samsung A15 128GB, new, $150, in stock_\n\nNo phone numbers or links: buyers get your number through Scoutly.`),
+    wa.sendText(u.phone, `💬 Type what you have and the price in *one message*.\n\nFor example: _${need.category === "carparts" ? "Throttle body $45, wheel bearings $18 each, in stock" : need.category === "building" ? "Cement 50kg $11, 20 bags in stock" : "Samsung A15 128GB, new, $150, in stock"}_\n\nNo phone numbers or links: buyers get your number through Scoutly.`),
   );
 }
 

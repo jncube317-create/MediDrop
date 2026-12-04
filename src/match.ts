@@ -40,7 +40,13 @@ const STOPWORDS = new Set([
   "installer", "repair", "repairs", "work", "works", "job", "jobs", "company", "professional", "general", "all",
   "best", "available", "contact", "call", "guy", "boy", "man", "lady", "person", "people", "experienced", "expert",
   "reliable", "fast", "done", "doing", "get", "got", "also", "are", "but", "not", "will", "just", "more", "other", "something", "else",
+  // Position words say nothing about WHAT it is ("front wheel bearings" once matched a front door).
+  "front", "rear", "back", "left", "right", "side", "top", "bottom", "inner", "outer", "upper", "lower", "each", "pair", "set",
 ]);
+
+/** Categories that never answer each other, even with a shared word: a car is never a car part (Zolile, 4 Dec). */
+const NEVER_ACROSS: [string, string][] = [["cars", "carparts"]];
+const neverAcross = (a: string, b: string) => a !== b && NEVER_ACROSS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 
 /**
  * Catch-all categories ("Something else"): a shared category means nothing there, so a listing only
@@ -103,6 +109,7 @@ export function eligible(need: NeedLike, l: ListingLike): boolean {
   if (l.owner === need.owner) return false;
   if (!(need.anywhere || l.nationwide || l.city === need.city)) return false;
   if ((need.kind === "item" || l.kind === "item") && differentThing(need.text, l)) return false;
+  if (neverAcross(need.category, l.category)) return false;
   if ((l.category === need.category || need.also?.includes(l.category)) && !CATCH_ALL.has(l.category)) return true;
   const sameKind = need.kind !== undefined && need.kind === l.kind;
   if (!sameKind) return false;

@@ -43,7 +43,7 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   if ((p as { tools?: { name: string }[] }).tools?.[0]?.name === "pick_matches") {
     const asked = t.match(/^looking for: (.*)$/m)?.[1] ?? "";
     const rows = [...t.matchAll(/^([a-z]-\d+): (.*)$/gm)];
-    const specific = ["iphone", "bed"].filter((w) => new RegExp(`\\b${w}\\b`).test(asked));
+    const specific = ["iphone", "bed", "throttle"].filter((w) => new RegExp(`\\b${w}\\b`).test(asked));
     const ids = rows.filter((r) => specific.every((w) => new RegExp(`\\b${w}`).test(r[2] ?? ""))).map((r) => (r[1] ?? "").toUpperCase());
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ content: [{ type: "tool_use", name: "pick_matches", input: { ids } }] }));
@@ -58,6 +58,7 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   if (t.includes("used laptop works well")) return answer("offer", "phones", "Used laptop", { budget_usd: 150, condition: "used" });
   if (t.includes("iphone 12 phone 128gb")) return answer("offer", "phones", "iPhone 12 128GB", { budget_usd: 300, condition: "good" });
   if (t.includes("looking for an iphone")) return answer("find", "phones", "iPhone");
+  if (t.includes("k7m throttle body")) return answer("find", "carparts", "throttle body and wheel bearings");
   if (t.includes("dining table with 6 chairs, good condition")) return answer("offer", "furniture", "Dining table with 6 chairs", { budget_usd: 120, condition: "good" });
   if (t.includes("2-seater couch, $80")) return answer("offer", "furniture", "2-seater couch", { budget_usd: 80, condition: "good" });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
@@ -794,7 +795,7 @@ async function main(): Promise<void> {
       check(has(r, CUSTOMER, /^\[photo [a-f0-9-]{36}\.jpg\] 🏪 \*TechHub\*/m), "buyers see the shop's photo on its card");
       check(has(r, CUSTOMER, /🏪 \*TechHub\*\n📍 Bulawayo CBD\n🕒 Mon-Sat 8am-6pm[\s\S]*for 1 credit/) && has(r, CUSTOMER, /shopget:263788888888:/) && !has(r, CUSTOMER, /78 888 8888/), "shop card: area and hours free, the number costs 1 credit");
       r = await send(CUSTOMER, { reply: `askshops:${needId}` });
-      check(has(r, CUSTOMER, /Sent to 1 shop/) && has(r, SHOP4, /Buyer request · Phones[\s\S]*"looking for a phone"[\s\S]*up to \$300/) && has(r, SHOP4, /sreq:yes:N-\d+ "Reply with offer"/), "Ask all shops sends the request to the phone shops");
+      check(has(r, CUSTOMER, /Sent to 1 shop/) && has(r, SHOP4, /Buyer request · Phones[\s\S]*"looking for a phone"[\s\S]*up to \$300/) && has(r, SHOP4, /sreq:yes:N-\d+ "💵 Reply with price"/) && has(r, SHOP4, /sreq:no:N-\d+ "❌ Not available"/), "Ask all shops sends the request to the phone shops");
       check(!has(r, SHOP4, /Sizwe|77 123 4567/), "shops don't see the buyer's name or number");
       r = await send(CUSTOMER, { reply: `askshops:${needId}` });
       check(has(r, CUSTOMER, /already sent this to 1 shop/) && !r.some((m) => m.to === SHOP4), "asking twice doesn't message the shops again");
@@ -1217,6 +1218,17 @@ async function main(): Promise<void> {
         check(has(n, IPHONEBUYER, /Swapping numbers and shop numbers are free right now[\s\S]*You have \*3 credits\*/), "free: CREDITS says it's free, and the 3 welcome credits are untouched");
         n = await send(IPHONEBUYER, { text: "MENU" });
         check(!has(n, IPHONEBUYER, /menu:credits/), "free: no My credits in the menu");
+        // ---- spares, like the busy spares groups: one message (car, engine, parts) goes to every spares shop,
+        // with no extra tap and no budget question; shops reply with a price or "Not available".
+        n = await send(IPHONEBUYER, { text: "Nissan NP200 1.6 K7M throttle body and front wheel bearings" }, 800);
+        const sparesNeed = n.map((m) => m.options.join(" ")).join(" ").match(/sreq:yes:(N-\d+)/)?.[1];
+        check(has(n, IPHONEBUYER, /Sent to 1 shop/) && !has(n, IPHONEBUYER, /budget/i) && !has(n, IPHONEBUYER, /askshops:/), "spares: no private seller → sent straight to every spares shop, no budget question, no extra tap");
+        check(has(n, SHOP2, /Buyer request · [^\n]*\n\n"Nissan NP200 1\.6 K7M throttle body and front wheel bearings[^"]*"\n📍 Bulawayo[\s\S]*a price for each/) && has(n, SHOP2, /"💵 Reply with price"/) && has(n, SHOP2, /"❌ Not available"/), "spares: the shop gets the exact words (engine code kept) and one-tap answers");
+        n = await send(SHOP2, { reply: `sreq:yes:${sparesNeed}` });
+        check(has(n, SHOP2, /For example: _Throttle body \$45/), "spares: the shop sees a spares example");
+        n = await send(SHOP2, { text: "Throttle body $45, wheel bearings $18 each, in stock" });
+        check(has(n, IPHONEBUYER, /Spares Hub\* \(Bulawayo CBD\) replied to[\s\S]*Throttle body \$45, wheel bearings \$18 each/) && has(n, IPHONEBUYER, /Get their number free/), "spares: the shop's prices reach the buyer; getting the number is free");
+        await send(IPHONEBUYER, { text: "MENU" });
         await send(ADMIN, { text: "FREE OFF" });
         await send(IPHONEBUYER, { text: "MENU" });
       }

@@ -498,3 +498,13 @@ test("an iPhone search never matches a laptop (only the actual thing)", () => {
   assert.ok(differentThing("phone charger", iphone) === false); // both mention a phone, so the rule allows it and the AI check decides
   assert.ok(differentThing("looking for a fridge", listing({ id: "O-1", title: "Gas stove 4 plate", text: "" })));
 });
+
+test("a spares request never matches a whole car or an unrelated 'front' door", () => {
+  const want: NeedLike = { owner: "buyer", category: "carparts", city: "byo", anywhere: false, text: "Nissan NP200 1.6 K7M throttle body and front wheel bearings", budgetCents: null, kind: "item" };
+  const truck = listing({ id: "O-502", category: "cars", kind: "item", title: "Nissan NP300 single cab", text: "Clean Nissan bakkie" });
+  const door = listing({ id: "O-505", category: "building", kind: "item", title: "Steel door, charcoal", text: "Front door with frame" });
+  const part = listing({ id: "O-700", category: "carparts", kind: "item", title: "NP200 throttle body", text: "K7M engine, tested" });
+  assert.ok(!eligible(want, truck));
+  assert.ok(!eligible(want, door));
+  assert.ok(eligible(want, part));
+});
