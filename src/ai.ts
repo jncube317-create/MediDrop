@@ -141,3 +141,73 @@ export async function readMessage(text: string, categories: AiCategory[], towns:
   }
 }
 
+export interface AiCandidate {
+  id: string;
+  title: string;
+  text: string;
+}
+
+/**
+ * Of these listings, which ones ARE what the person asked for? (Zolile, 4 Dec 2026: "only accurate matches".)
+ * Haiku only removes wrong ones; it never adds a listing. Null = no answer (no key, cap, slow, error):
+ * the caller keeps the rule-based list.
+ */
+export async function pickExact(request: string, candidates: AiCandidate[]): Promise<string[] | null> {
+  if (!env.ANTHROPIC_API_KEY || !candidates.length) return null;
+  rollDay();
+  if (used >= env.AI_DAILY_MAX) return null;
+  used += 1;
+  const ids = candidates.map((c) => c.id);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: env.AI_MODEL,
+        max_tokens: 200,
+        system: [
+          "You check matches for Scoutly, a WhatsApp marketplace in Zimbabwe. Someone is looking for something; you get listings from the same category.",
+          "Pick ONLY the listings that are the thing they asked for. Be strict: a laptop is not a phone, a phone charger is not a phone, a tablet is not a phone, a freezer is not a stove.",
+          "Brand or model given (e.g. iPhone, Toyota Hilux): only that brand or model, or listings that don't say a brand but are clearly that thing.",
+          "General request (e.g. 'a phone', 'a car', 'a fridge'): any listing of that kind of thing, any brand.",
+          "Ignore price, condition and town. Requests may be in English, Shona, Ndebele or misspelt. If none fit, return an empty list.",
+          "Never answer the person. Only call the tool.",
+        ].join("\n"),
+        tools: [
+          {
+            name: "pick_matches",
+            description: "Record which listings are the thing asked for.",
+            input_schema: {
+              type: "object",
+              properties: { ids: { type: "array", items: { type: "string", enum: ids }, description: "IDs of the listings that are exactly what they asked for" } },
+              required: ["ids"],
+            },
+          },
+        ],
+        tool_choice: { type: "tool", name: "pick_matches" },
+        messages: [{
+          role: "user",
+          content: `Looking for: ${request.slice(0, 200)}\n\nListings:\n${candidates.map((c) => `${c.id}: ${c.title.slice(0, 80)} — ${c.text.slice(0, 120)}`).join("\n")}`,
+        }],
+      }),
+    });
+    if (!res.ok) {
+      failed += 1;
+      console.log(`[AI] pick HTTP ${res.status}`);
+      return null;
+    }
+    const body = (await res.json()) as { content?: { type: string; input?: Record<string, unknown> }[] };
+    const picked = body.content?.find((c) => c.type === "tool_use")?.input?.ids;
+    if (!Array.isArray(picked)) return null;
+    return picked.filter((x): x is string => typeof x === "string" && ids.includes(x));
+  } catch (e) {
+    failed += 1;
+    console.log(`[AI] pick ${(e as Error).name === "AbortError" ? "timed out" : "failed"}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

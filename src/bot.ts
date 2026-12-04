@@ -57,7 +57,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
-import { readMessage, aiUsage, type AiCategory, type AiRead } from "./ai";
+import { readMessage, aiUsage, pickExact, type AiCategory, type AiRead } from "./ai";
 import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord, tidyWaName, isFreshRequest } from "./parse";
 import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
@@ -2884,6 +2884,16 @@ async function createNeed(u: User): Promise<void> {
   return sendToProviders(u, need);
 }
 
+/** Only the listings that are exactly what was asked for (Haiku). AI off or no answer: the rule-based list as it is. */
+async function exactOnly<T extends Listing>(request: string, list: T[]): Promise<T[]> {
+  if (!list.length) return list;
+  const ids = await pickExact(request, list.map((l) => ({ id: l.id, title: l.title, text: l.text })));
+  if (ids === null) return list;
+  const keep = new Set(ids);
+  if (keep.size < list.length) track("ai_match_removed", "system", { removed: list.length - keep.size });
+  return list.filter((l) => keep.has(l.id));
+}
+
 /** Picks one live sponsored card for this search, if any. Rotates by fewest views. */
 function pickAd(category: string, city: string): Ad | null {
   const ad = [...ads.values()]
@@ -2894,17 +2904,18 @@ function pickAd(category: string, city: string): Ad | null {
 }
 
 async function showItemCards(u: User, need: Need): Promise<void> {
-  await showItemCardsNow(u, need);
-  // Cards shown, but none is the actual thing ("wooden bed" vs a sofa): makers get it too.
+  const shops = shopsFor(need.category, need.anywhere ? null : need.city, u.phone);
+  const limit = shops.length ? PEOPLE_CARDS_WITH_SHOPS : CARDS_PER_RESULT;
+  // Rules pick the candidates; Haiku then drops any that aren't the actual thing (an iPhone search never shows a laptop).
+  const found = (await exactOnly(need.text, rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), 15))).slice(0, limit);
+  await showItemCardsNow(u, need, found, shops);
+  // Cards shown, but none shares a word with the request (AI off): makers get it too.
   const makersCat = MADE_TO_ORDER[need.category];
   if (!makersCat || need.also?.includes(makersCat)) return;
-  const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), CARDS_PER_RESULT);
   if (found.length && found.every((l) => overlap({ ...need, kind: "item" }, l) === 0)) await sendToMakers(u, need, true);
 }
 
-async function showItemCardsNow(u: User, need: Need): Promise<void> {
-  const shops = shopsFor(need.category, need.anywhere ? null : need.city, u.phone);
-  const found = rankItems({ ...need, kind: "item" }, [...listings.values()].filter((l) => l.kind === "item"), shops.length ? PEOPLE_CARDS_WITH_SHOPS : CARDS_PER_RESULT);
+async function showItemCardsNow(u: User, need: Need, found: Listing[], shops: ReturnType<typeof shopsFor>): Promise<void> {
   const ad = pickAd(need.category, need.city);
   const cost = costOf(need.category);
   track(found.length || shops.length ? "cards_shown" : "post_no_match", u.phone, { category: need.category, count: found.length, shops: shops.length, sponsored: Boolean(ad) });
@@ -3506,6 +3517,7 @@ async function createListing(u: User): Promise<void> {
     .slice(0, 5);
   if (l.kind === "item") {
     for (const n of open.filter((x) => x.alert)) {
+      if (!(await exactOnly(n.text, [l])).length) continue; // Haiku: not the thing they asked for
       track("alert_sent", n.owner, { category: n.category });
       await wa.sendButtons(
         n.owner,

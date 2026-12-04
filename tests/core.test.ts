@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { understand, guessCategory, findBudget, subjectOf, setExtraWords, alsoCategories, topCategories, tidyWaName, isFreshRequest } from "../src/parse";
 import assert from "node:assert/strict";
-import { eligible, keywords, level, profileScore, quoteCents, rankItems, rankProviders, type ListingLike, type NeedLike } from "../src/match";
+import { differentThing, eligible, keywords, level, profileScore, quoteCents, rankItems, rankProviders, type ListingLike, type NeedLike } from "../src/match";
 import { Ledger } from "../src/credits";
 import { canMove, isStale, moveLead, prettyPhone, chatLink, LEAD_TTL_MS, type Lead } from "../src/leads";
 import {
@@ -482,4 +482,19 @@ test("a clearly new request is told apart from an answer", () => {
     assert.ok(isFreshRequest(t), t);
   for (const t of ["$200", "yes please", "next week", "Bulawayo", "around 150 dollars"])
     assert.ok(!isFreshRequest(t), t);
+});
+
+test("an iPhone search never matches a laptop (only the actual thing)", () => {
+  const laptop = listing({ id: "O-545", category: "phones", kind: "item", title: "used laptop", text: "Selling my old laptop works well, $150", priceCents: 15000 });
+  const iphone = listing({ id: "O-600", category: "phones", kind: "item", title: "iPhone 12 128GB", text: "Clean, no cracks", priceCents: 30000 });
+  const want: NeedLike = { owner: "buyer", category: "phones", city: "byo", anywhere: false, text: "I'm looking for an iPhone", budgetCents: null, kind: "item" };
+  assert.ok(differentThing(want.text, laptop));
+  assert.ok(!eligible(want, laptop));
+  assert.ok(eligible(want, iphone));
+  assert.deepEqual(rankItems(want, [laptop, iphone], 9).map((l) => l.id), ["O-600"]);
+  // A general request still sees every phone; one that names no kind of product isn't blocked by this rule.
+  assert.ok(!differentThing("looking for a phone", iphone));
+  assert.ok(!differentThing("something cheap please", laptop));
+  assert.ok(differentThing("phone charger", iphone) === false); // both mention a phone, so the rule allows it and the AI check decides
+  assert.ok(differentThing("looking for a fridge", listing({ id: "O-1", title: "Gas stove 4 plate", text: "" })));
 });

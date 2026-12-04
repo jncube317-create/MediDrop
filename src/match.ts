@@ -48,6 +48,38 @@ const STOPWORDS = new Set([
  */
 const CATCH_ALL = new Set(["other"]);
 
+/**
+ * Kinds of product that share a category but are never the same thing (Zolile, 4 Dec 2026: someone looking
+ * for an iPhone was shown a laptop, because both are "Phones & electronics"). Only clear words are listed;
+ * brands that make many things (Samsung, HP, LG) are left out on purpose.
+ */
+const FAMILIES: Record<string, string[]> = {
+  phone: ["phone", "phones", "iphone", "iphones", "smartphone", "cellphone", "cellphones", "foni", "mbozha", "tecno", "itel", "infinix", "redmi"],
+  laptop: ["laptop", "laptops", "notebook", "macbook", "thinkpad", "elitebook", "probook", "chromebook", "ideapad", "computer", "computers", "desktop", "pc"],
+  tablet: ["tablet", "tablets", "ipad", "ipads"],
+  tv: ["tv", "tvs", "television", "televisions", "telly"],
+  accessory: ["charger", "chargers", "cable", "earphones", "headphones", "earbuds", "airpods", "powerbank", "protector", "cover", "covers", "case"],
+  console: ["playstation", "ps4", "ps5", "xbox", "console"],
+  fridge: ["fridge", "fridges", "refrigerator", "freezer", "freezers", "deepfreeze"],
+  stove: ["stove", "stoves", "cooker", "oven", "microwave"],
+  washer: ["washing machine", "washer"],
+};
+
+function familiesOf(text: string): Set<string> {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const out = new Set<string>();
+  for (const [fam, words] of Object.entries(FAMILIES)) if (words.some((w) => t.includes(` ${w} `))) out.add(fam);
+  return out;
+}
+
+/** True when the post clearly names one kind of product and the listing is clearly another (an iPhone vs a laptop). */
+export function differentThing(needText: string, l: Pick<ListingLike, "title" | "text">): boolean {
+  const want = familiesOf(needText);
+  if (!want.size) return false;
+  const has = familiesOf(`${l.title} ${l.text}`);
+  return has.size > 0 && ![...want].some((f) => has.has(f));
+}
+
 /** "fridges" and "fridge" should match: drop a plural s (not "ss", e.g. "glass"). */
 const stem = (w: string) => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
 
@@ -70,6 +102,7 @@ export function eligible(need: NeedLike, l: ListingLike): boolean {
   if (!l.active || l.sold) return false;
   if (l.owner === need.owner) return false;
   if (!(need.anywhere || l.nationwide || l.city === need.city)) return false;
+  if ((need.kind === "item" || l.kind === "item") && differentThing(need.text, l)) return false;
   if ((l.category === need.category || need.also?.includes(l.category)) && !CATCH_ALL.has(l.category)) return true;
   const sameKind = need.kind !== undefined && need.kind === l.kind;
   if (!sameKind) return false;

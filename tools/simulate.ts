@@ -39,12 +39,25 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   aiLastModel = p.model;
   aiLastSystem = p.system;
   const t = String(p.messages[0]?.content ?? "").toLowerCase();
+  // Match check (pick_matches): like Haiku, drop listings that aren't the specific thing asked for.
+  if ((p as { tools?: { name: string }[] }).tools?.[0]?.name === "pick_matches") {
+    const asked = t.match(/^looking for: (.*)$/m)?.[1] ?? "";
+    const rows = [...t.matchAll(/^([a-z]-\d+): (.*)$/gm)];
+    const specific = ["iphone", "bed"].filter((w) => new RegExp(`\\b${w}\\b`).test(asked));
+    const ids = rows.filter((r) => specific.every((w) => new RegExp(`\\b${w}`).test(r[2] ?? ""))).map((r) => (r[1] ?? "").toUpperCase());
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ content: [{ type: "tool_use", name: "pick_matches", input: { ids } }] }));
+    return;
+  }
   const answer = (intent: string, category: string | null, item: string | null, more: Record<string, unknown> = {}) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ content: [{ type: "tool_use", name: "sort_message", input: { intent, category: category ?? "none", item: item ?? "", budget_usd: 0, town: "none", when: "flexible", reply: "", about: "", shop: false, ...more } }] }));
   };
   if (t.includes("listing for sale") && t.includes("defy fridge")) return answer("find", "appliances", "fridge");
   if (t.includes("listing for sale") && t.includes("wholesale")) return answer("find", "groceries", "groceries", { shop: true });
+  if (t.includes("used laptop works well")) return answer("offer", "phones", "Used laptop", { budget_usd: 150, condition: "used" });
+  if (t.includes("iphone 12 phone 128gb")) return answer("offer", "phones", "iPhone 12 128GB", { budget_usd: 300, condition: "good" });
+  if (t.includes("looking for an iphone")) return answer("find", "phones", "iPhone");
   if (t.includes("dining table with 6 chairs, good condition")) return answer("offer", "furniture", "Dining table with 6 chairs", { budget_usd: 120, condition: "good" });
   if (t.includes("2-seater couch, $80")) return answer("offer", "furniture", "2-seater couch", { budget_usd: 80, condition: "good" });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
@@ -1142,12 +1155,49 @@ async function main(): Promise<void> {
       // ---- nobody selling a bed: carpenters who can make one get it as a job
       await send(BUYER2, { text: "MENU" });
       n = await send(BUYER2, { text: "Looking for a wooden bed" });
-      check(has(n, BUYER2, /Three seater sofa/) && has(n, BUYER2, /Not quite what you want\? We've also sent your request to 1 provider \(carpenters\) who can \*make\* it/), "no bed for sale (only a sofa): carpenters get it as a made-to-order job too");
+      check(!has(n, BUYER2, /Three seater sofa/) && has(n, BUYER2, /Nobody is selling one in Bulawayo right now, so we've sent your request to 1 provider \(carpenters\) who can \*make\* it/), "no bed for sale: the sofa is NOT shown (only exact matches); carpenters get it as a made-to-order job");
       check(!has(n, ADMIN, /Nobody found yet[\s\S]*wooden bed/), "the admin isn't asked to hand-match it (a carpenter has it)");
       await sleep(2500);
       n = flush();
       check(has(n, BUYER2, /sent a quote/), "the carpenter's quote reaches the buyer");
       await send(BUYER2, { text: "MENU" });
+      // ---- only exact matches: an iPhone search never shows a laptop (Zolile, 4 Dec: it happened live)
+      {
+        const LAPSELLER = "263785555517";
+        const PHONESELLER = "263785555518";
+        const IPHONEBUYER = "263785555519";
+        NAMES[LAPSELLER] = "LAPSELLER";
+        NAMES[PHONESELLER] = "PHONESELLER";
+        NAMES[IPHONEBUYER] = "IPHONEBUYER";
+        for (const [who, nm] of [[LAPSELLER, "Kuda"], [PHONESELLER, "Tsitsi"], [IPHONEBUYER, "Rudo"]] as const) {
+          await send(who, { text: "hi", waName: nm });
+          await send(who, { reply: "consent:yes", waName: nm });
+          await send(who, { text: "Bulawayo" });
+          await send(who, { text: "MENU" });
+        }
+        // The buyer posts first and leaves an alert on.
+        await send(IPHONEBUYER, { text: "Looking for an iPhone" }, 700);
+        n = await send(IPHONEBUYER, { reply: "qb:skip" }, 700);
+        check(!has(n, IPHONEBUYER, /laptop/i), "no laptop in an iPhone search");
+        const needId = n.map((m) => m.options.join(" ")).join(" ").match(/alert:on:(N-\d+)/)?.[1];
+        if (needId) await send(IPHONEBUYER, { reply: `alert:on:${needId}` });
+        await send(IPHONEBUYER, { text: "MENU" });
+        // A laptop is listed in Phones & electronics: the iPhone buyer is NOT alerted.
+        await send(LAPSELLER, { text: "Selling my used laptop works well, $150" }, 700);
+        n = await send(LAPSELLER, { image: "media-91" }, 700);
+        n = await send(LAPSELLER, { reply: "ql:post" }, 900);
+        check(has(n, LAPSELLER, /You're listed/) && !has(n, IPHONEBUYER, /New match/), "a laptop listing never alerts someone looking for an iPhone");
+        // An iPhone is listed: the buyer IS alerted.
+        await send(PHONESELLER, { text: "Selling my iPhone 12 phone 128GB, $300" }, 700);
+        await send(PHONESELLER, { image: "media-92" }, 700);
+        n = await send(PHONESELLER, { reply: "ql:post" }, 900);
+        check(has(n, IPHONEBUYER, /New match[\s\S]*iPhone 12/), "an iPhone listing does alert them");
+        // Searching again: only the iPhone, never the laptop.
+        await send(IPHONEBUYER, { text: "Looking for an iPhone" }, 700);
+        n = await send(IPHONEBUYER, { reply: "qb:skip" }, 700);
+        check(has(n, IPHONEBUYER, /iPhone 12/) && !has(n, IPHONEBUYER, /laptop/i), "search shows the iPhone and not the laptop");
+        await send(IPHONEBUYER, { text: "MENU" });
+      }
       n = await send(ADMIN, { text: "STATS" });
       check(has(n, ADMIN, /🤖 AI reads today: \d+ \/ 500 \(⚠️ 1 failed\)/), "STATS shows AI reads today, the daily cap and failures (the slow one)");
     }
