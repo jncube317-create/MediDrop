@@ -140,7 +140,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let msgId = 0;
 let printed = 0;
 
-async function send(from: string, what: { text?: string; reply?: string; image?: string; caption?: string; doc?: string }, wait = 400): Promise<Sent[]> {
+async function send(from: string, what: { text?: string; reply?: string; image?: string; caption?: string; doc?: string; waName?: string }, wait = 400): Promise<Sent[]> {
   const who = NAMES[from] ?? from;
   console.log(`\n▶ ${who} ${what.text !== undefined ? `types "${what.text}"` : what.image ? `sends a photo${what.caption ? ` captioned "${what.caption}"` : ""}` : what.doc ? `sends the file ${what.doc}` : `taps ${what.reply}`}`);
   const message = what.text !== undefined
@@ -153,7 +153,7 @@ async function send(from: string, what: { text?: string; reply?: string; image?:
   await fetch(`http://localhost:${BOT_PORT}/webhook`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ entry: [{ changes: [{ value: { messages: [message] } }] }] }),
+    body: JSON.stringify({ entry: [{ changes: [{ value: { ...(what.waName ? { contacts: [{ wa_id: from, profile: { name: what.waName } }] } : {}), messages: [message] } }] }] }),
   });
   await sleep(wait);
   return flush();
@@ -945,7 +945,7 @@ async function main(): Promise<void> {
       const NEW1 = "263785555512";
       NAMES[NEW1] = "NEWBUYER";
       let n = await send(NEW1, { text: "Looking for a fridge under $200" });
-      check(has(n, NEW1, /Welcome to \*Scoutly\*[\s\S]*Let's find \*a fridge\* for you in 3 quick steps/) && has(n, NEW1, /we store your name, town[\s\S]*only when you both agree[\s\S]*no illegal goods[\s\S]*aren't responsible/) && has(n, NEW1, /consent:yes/) && has(n, NEW1, /terms/), "first message remembered; consent still has every point and Read the rules");
+      check(has(n, NEW1, /Welcome to \*Scoutly\*[\s\S]*Let's find \*a fridge\* for you\. Tap \*I agree\* to see who has it/) && !has(n, NEW1, /Say it all in one message/) && has(n, NEW1, /we store your name, town[\s\S]*only when you both agree[\s\S]*no illegal goods[\s\S]*aren't responsible/) && has(n, NEW1, /consent:yes/) && has(n, NEW1, /terms/), "first message remembered; consent still has every point and Read the rules");
       check(!n.some((m) => m.to === NEW1 && /cards|Swipe|carousel/i.test(m.body)), "nothing is searched before they agree");
       n = await send(NEW1, { reply: "consent:yes" });
       check(has(n, NEW1, /first name and town\*\? e\.g\. _Sizwe, Bulawayo_/), "name and town asked in one message");
@@ -953,14 +953,41 @@ async function main(): Promise<void> {
       check(has(n, NEW1, /Welcome, Nomvula! You have 3 free credits[\s\S]*a number swap uses 1 credit, only when both sides agree/), "free credits and how swaps work are still explained");
       check(has(n, NEW1, /fridge/i) && !has(n, NEW1, /role:buy|Step 1 of 3|What are you looking for/), "their search runs straight away: no role question, no profile, no retyping");
       n = await send(NEW1, { text: "MENU" });
+      // WhatsApp gives a name and the first message names the town: one tap on "I agree", then results.
+      const NEW3 = "263785555514";
+      NAMES[NEW3] = "NEWFAST";
+      n = await send(NEW3, { text: "I'm looking for a fridge in Bulawayo, my budget is $200", waName: "~ Rudo M. 🇿🇼" });
+      check(has(n, NEW3, /Let's find/) && has(n, NEW3, /consent:yes/), "fast path: consent is still asked first");
+      n = await send(NEW3, { reply: "consent:yes", waName: "~ Rudo M. 🇿🇼" }, 700);
+      check(has(n, NEW3, /Welcome, Rudo! You have 3 free credits/) && has(n, NEW3, /fridge/i) && !has(n, NEW3, /first name|Which town/), "fast path: WhatsApp name used, town from the first message, results straight after I agree");
+      // WhatsApp name but no town: only the town is asked.
+      const NEW4 = "263785555515";
+      NAMES[NEW4] = "NEWNAMED";
+      await send(NEW4, { text: "Looking for a plumber", waName: "Farai" });
+      n = await send(NEW4, { reply: "consent:yes", waName: "Farai" });
+      check(has(n, NEW4, /Which town are you in/) && !has(n, NEW4, /first name/), "WhatsApp name: only the town is asked");
+      n = await send(NEW4, { text: "Bulawayo" }, 700);
+      check(has(n, NEW4, /Welcome, Farai!/) && has(n, NEW4, /plumb/i), "then the search runs");
+      // No WhatsApp name, town in the first message: only the first name is asked.
+      const NEW5 = "263785555516";
+      NAMES[NEW5] = "NEWNONAME";
+      await send(NEW5, { text: "Looking for a bed in Gwanda" });
+      n = await send(NEW5, { reply: "consent:yes" });
+      check(has(n, NEW5, /What's your \*first name\*\?/) && !has(n, NEW5, /first name and town/), "town already known: only the first name is asked");
+      n = await send(NEW5, { text: "Sipho" }, 700);
+      check(has(n, NEW5, /Welcome, Sipho!/), "then sign-up finishes without a town question");
+      n = await send(NEW5, { text: "MENU" });
+
       const NEW2 = "263785555513";
       NAMES[NEW2] = "NEWHI";
-      await send(NEW2, { text: "hi" });
+      n = await send(NEW2, { text: "hi" });
+      check(has(n, NEW2, /Say it all in one message[\s\S]*Fridge in Bulawayo, under \$200[\s\S]*Selling my Defy fridge, \$120/) && has(n, NEW2, /only when you both agree[\s\S]*aren't responsible/), "'hi' first: the consent message shows how to type a request, and keeps every consent point");
       await send(NEW2, { reply: "consent:yes" });
       n = await send(NEW2, { text: "I'm Tino from Gwanda" });
       check(has(n, NEW2, /Welcome to Scoutly, Tino/) && has(n, NEW2, /role:buy/), "'hi' first: name and town read from one sentence, then the usual buying/selling question");
       n = await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "Looking for a stamp mill" });
+      const millId = n.filter((m) => m.to === ADMIN).map((m) => m.body).join("\n").match(/Nobody found yet\* \((N-\d+)\)/)?.[1] ?? "N-?";
       check(has(n, NEW2, /Mining & equipment|stamp mill/i) && !has(n, NEW2, /Which category/), "a mining search lands in Mining & equipment with no category question");
       check(has(n, ADMIN, /🙋 \*Nobody found yet\* \(N-\d+\)[\s\S]*stamp mill[\s\S]*https:\/\/wa\.me\/\?text=Hi%20%F0%9F%91%8B%20Someone%20in%20[\s\S]*REPLY 0\d+ Hi /), "a real post with no match alerts the admin with a forward link and a ready REPLY");
       {
@@ -970,10 +997,10 @@ async function main(): Promise<void> {
       }
       n = await send(NEW2, { text: "Looking for silver mercury for gold mining" });
       check(has(n, NEW2, /can't accept that/) && has(n, ADMIN, /Blocked\* \(word: "mercury"\)/), "mercury is refused and the admin is alerted");
-      n = await send(ADMIN, { text: "MOVE N-1020 appliances" });
-      check(has(n, ADMIN, /N-1020 moved from \*Mining & equipment\* to \*Fridges & appliances\*/), "admin MOVE puts a post in another category");
-      n = await send(ADMIN, { text: "MOVE N-1020 plumbing" });
-      check(has(n, ADMIN, /Which category\? For N-1020 choose one of:/), "MOVE refuses a service category for an item post and lists the choices");
+      n = await send(ADMIN, { text: `MOVE ${millId} appliances` });
+      check(has(n, ADMIN, new RegExp(`${millId} moved from \\*Mining & equipment\\* to \\*Fridges & appliances\\*`)), "admin MOVE puts a post in another category");
+      n = await send(ADMIN, { text: `MOVE ${millId} plumbing` });
+      check(has(n, ADMIN, new RegExp(`Which category\\? For ${millId} choose one of:`)), "MOVE refuses a service category for an item post and lists the choices");
       n = await send(ADMIN, { text: "WORD electrical zesa, geyser, lights not working" });
       check(has(n, ADMIN, /Electrical & solar\*\n➕ "zesa"\n➕ "geyser"[\s\S]*➕ "lights not working"/), "admin WORD adds words (commas between, phrases kept)");
       n = await send(ADMIN, { text: "WORD plumbing geyser" });
@@ -1013,6 +1040,11 @@ async function main(): Promise<void> {
       check(has(n, NEW2, /\*Your listing\*[\s\S]*Mechanic/) && has(n, NEW2, /ql:post "✅ Post it"/), "Haiku spots an offer in Shona: straight to a ready listing");
       n = await send(NEW2, { reply: "ql:cancel" });
       check(has(n, NEW2, /nothing was listed/), "Cancel lists nothing");
+      await send(NEW2, { text: "MENU" });
+      // Halfway through a listing, they type a new request instead of tapping: it's acted on.
+      await send(NEW2, { text: "ndinogadzira mota dzese" });
+      n = await send(NEW2, { text: "I'm looking for a fridge in Bulawayo" }, 700);
+      check(has(n, NEW2, /fridge/i) && !has(n, NEW2, /didn't get that/) && !has(n, NEW2, /is live|now listed/i), "a new request typed mid-listing is acted on (nothing posted)");
       await send(NEW2, { text: "MENU" });
       n = await send(NEW2, { text: "makadii zvenyu" });
       check(has(n, NEW2, /Tell me what you're looking for/), "a greeting Haiku recognises isn't posted");

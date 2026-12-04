@@ -58,18 +58,19 @@ import { join } from "node:path";
 import { demoPhoto, savePhoto, downloadMedia } from "./media";
 import { dbEnabled, loadTable, upsert, type CreditRow, type Row } from "./store";
 import { readMessage, aiUsage, type AiCategory, type AiRead } from "./ai";
-import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord } from "./parse";
+import { understand, subjectOf, guessCategory, alsoCategories, setExtraWords, extraWords, wordsFor, cleanWord, categoriesWithWord, tidyWaName, isFreshRequest } from "./parse";
 import { parseTownPrices, priceForTown, type TownPrice } from "./townprice";
 import { type Product, searchProducts, livePrices, ageLabel, parsePriceLine, applyPrices, productCategory, bestProduct, sizeHint, cleanProductName, marketPage } from "./catalog";
 import { readPriceSheet } from "./sheet";
 import type { CarouselCard } from "./limits";
 
-export type Incoming =
+export type Incoming = (
   | { from: string; kind: "text"; text: string }
   | { from: string; kind: "reply"; id: string }
   | { from: string; kind: "image"; mediaId: string; caption?: string }
   | { from: string; kind: "document"; mediaId: string; filename: string; mime: string }
-  | { from: string; kind: "other" };
+  | { from: string; kind: "other" }
+) & { waName?: string }; // the person's WhatsApp profile name (from the webhook's contacts), if they set one
 
 type Mode = "find" | "sell" | "ad";
 
@@ -154,6 +155,7 @@ interface User {
   pendingConnId: string | null; // buyer swap waiting for a top-up
   pendingCard: { listingId: string; needId: string | null } | null; // buyer interest waiting for a top-up
   pendingShop?: { shop: string; needId: string | null } | null; // shop number waiting for a top-up
+  waName?: string | null; // tidied WhatsApp profile name, used at sign-up instead of asking for a name
   firstAsk?: string | null; // a new person's first message ("looking for an iPhone 13"), acted on right after sign-up
   offerNeedId?: string | null; // shop typing its reply to this buyer request
   quoteLeadId: string | null;
@@ -651,11 +653,20 @@ async function conversation(m: Incoming): Promise<void> {
   // Free credits: only the welcome credits at sign-up (no weekly top-up since 28 Nov 2026).
 
   // ---- first contact: consent → name → city
+  if (u.step === "ASK_CONSENT" && !u.waName) u.waName = tidyWaName(m.waName);
   if (u.step === "ASK_CONSENT") {
     if (id === "consent:yes") {
       console.log(`[CONSENT] ...${to.slice(-4)} agreed at ${new Date().toISOString()} (text v3: no-liability + no illegal goods)`);
+      // A town named in their first message ("fridge in Bulawayo") isn't asked again.
+      const town = u.firstAsk ? typedCity(u.firstAsk) : undefined;
+      if (town) u.city = town.key;
+      // Their WhatsApp name stands in for typing a name; we only ask when WhatsApp gives none.
+      if (u.waName) {
+        u.name = u.waName;
+        return u.city ? finishSignup(u) : askCity(u);
+      }
       u.step = "ASK_NAME";
-      await wa.sendText(to, "Thank you 🙏 What's your *first name and town*? e.g. _Sizwe, Bulawayo_");
+      await wa.sendText(to, u.city ? "Thank you 🙏 What's your *first name*?" : "Thank you 🙏 What's your *first name and town*? e.g. _Sizwe, Bulawayo_");
       return;
     }
     if (id === "consent:no") return void (await wa.sendText(to, "No problem. We need this to connect you with people, so we can't continue without it. Type HI if you change your mind."));
@@ -668,8 +679,8 @@ async function conversation(m: Incoming): Promise<void> {
     if (!text) return void (await wa.sendText(to, "Please type your first name and town, e.g. _Sizwe, Bulawayo_."));
     const town = typedCity(text);
     u.name = clean(nameWithoutTown(text, town?.name ?? null), 30) || clean(text, 30);
-    if (!town) return askCity(u);
-    u.city = town.key;
+    if (town) u.city = town.key;
+    if (!u.city) return askCity(u);
     return finishSignup(u);
   }
   if (u.step === "ASK_CITY") {
@@ -711,6 +722,12 @@ async function conversation(m: Incoming): Promise<void> {
       );
     }
     if (GREETING.test(text)) return showMenu(u, `Hi ${u.name} 👋`);
+    // Typed what they want instead of tapping a button: just do it.
+    if (text && firstIntent(text) && firstIntent(text) !== "shop") {
+      if (await refusedAsBanned(u, text)) return;
+      u.step = "MENU";
+      return quickFind(u, text);
+    }
     return didntGetThat(u);
   }
 
@@ -739,6 +756,16 @@ async function conversation(m: Incoming): Promise<void> {
   if (m.kind === "document") {
     if (sendsPrices(u)) return updateShopPricesFromFile(u, m.mediaId, m.filename, m.mime);
     return void (await wa.sendText(to, "Thanks! Files are only used for shop price lists. Type SHOP if you'd like to list your shop's prices."));
+  }
+
+  // ---- a new request typed in the middle of something else ("looking for a generator" while we
+  // wait for a budget or a button tap): act on it straight away instead of "didn't get that".
+  if (m.kind === "text" && INTERRUPTIBLE.includes(u.step) && isFreshRequest(text)) {
+    if (await refusedAsBanned(u, text)) return;
+    track("fresh_request_midflow", to, { from: u.step });
+    u.draft = {};
+    u.step = "MENU";
+    return quickFind(u, text);
   }
 
   // ---- photos
@@ -1253,13 +1280,15 @@ async function conversation(m: Incoming): Promise<void> {
 async function askConsent(to: string, firstAsk: string | null = null): Promise<void> {
   const intent = firstAsk ? firstIntent(firstAsk) : null;
   const goal =
-    intent === "find" ? `Let's find *${fit(subjectOf(firstAsk ?? ""), 50)}* for you in 3 quick steps.\n\n`
+    intent === "find" ? `Let's find *${fit(subjectOf(firstAsk ?? ""), 50)}* for you. Tap *I agree* to see who has it.\n\n`
     : intent === "sell" ? "Let's get what you're selling listed.\n\n"
     : intent === "shop" ? "Let's put your shop on Scoutly.\n\n"
     : "";
+  // People who just said "Hi" see how to type a request, so the next message can do everything at once.
+  const how = intent ? "" : `💡 *Say it all in one message*, e.g.\n• _Fridge in Bulawayo, under $200_\n• _Selling my Defy fridge, $120_\n\n`;
   await wa.sendButtons(
     to,
-    `👋 Welcome to *${env.APP_NAME}*.\n\n${goal}Tell us what you're looking for and we'll show you who's selling it: cars, fridges, carpenters, mechanics and more. Or sell your own things and services.\n\nBy tapping *I agree* you agree that:\n• we store your name, town, profile and posts\n• we share your phone number with another person *only when you both agree* to swap numbers, and never before\n• no illegal goods or services are allowed\n• ${env.APP_NAME} only connects people. We aren't part of any deal and aren't responsible for it.`,
+    `👋 Welcome to *${env.APP_NAME}*.\n\n${goal}Tell us what you're looking for and we'll show you who's selling it: cars, fridges, carpenters, mechanics and more. Or sell your own things and services.\n\n${how}By tapping *I agree* you agree that:\n• we store your name, town, profile and posts\n• we share your phone number with another person *only when you both agree* to swap numbers, and never before\n• no illegal goods or services are allowed\n• ${env.APP_NAME} only connects people. We aren't part of any deal and aren't responsible for it.`,
     [
       { id: "consent:yes", title: "I agree" },
       { id: "terms", title: "Read the rules" },
@@ -1325,6 +1354,14 @@ async function askRole(u: User): Promise<void> {
     ),
   );
 }
+
+/** Steps that wait for a tap or a short answer (budget, price, yes/no). A clearly new request typed here is acted on. */
+const INTERRUPTIBLE: Step[] = [
+  "OFFER_CAT", "QL_PRICE", "QL_PHOTO", "QL_CONFIRM", "PROF_PHOTO", "PROF_CONFIRM", "CAT_KIND", "CAT_PICK",
+  "FIND_BUDGET", "QUICK_BUDGET", "FIND_WHEN", "FIND_DATE", "FIND_WHERE", "FIND_CONFIRM",
+  "SELL_MILEAGE", "SELL_COND", "SELL_PRICE", "SELL_PHOTOS", "SELL_COVER", "SELL_CONFIRM",
+  "STILL_PRICE", "AD_WHERE", "AD_CONFIRM", "BUY_PAYER",
+];
 
 /** What a new person's first message is asking for. Greetings and one-word messages: nothing (they get the usual question). */
 function firstIntent(text: string): "find" | "sell" | "shop" | null {

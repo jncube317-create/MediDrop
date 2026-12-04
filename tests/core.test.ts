@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { understand, guessCategory, findBudget, subjectOf, setExtraWords, alsoCategories, topCategories } from "../src/parse";
+import { understand, guessCategory, findBudget, subjectOf, setExtraWords, alsoCategories, topCategories, tidyWaName, isFreshRequest } from "../src/parse";
 import assert from "node:assert/strict";
 import { eligible, keywords, level, profileScore, quoteCents, rankItems, rankProviders, type ListingLike, type NeedLike } from "../src/match";
 import { Ledger } from "../src/credits";
@@ -464,4 +464,22 @@ test("'ukugebha umgodi' goes to borehole drillers (Zolile, 3 Dec)", () => {
 
 test("'fuel saver' is a small car in Zimbabwe: Cars & bakkies", () => {
   for (const t of ["looking for a fuel saver", "fuelsaver under $4000", "ndirikutsvaga fuel saver", "toyota vitz", "mazda demio 2012"]) assert.equal(guessCategory(t), "cars", t);
+});
+
+// ---------------------------------------------------------------- sign-up shortcuts
+
+test("WhatsApp names are tidied, and unusable ones are dropped", () => {
+  assert.equal(tidyWaName("~ Rudo M. 🇿🇼"), "Rudo");
+  assert.equal(tidyWaName("Tendai Moyo Ncube"), "Tendai Moyo");
+  assert.equal(tidyWaName("🔥🔥"), null);
+  assert.equal(tidyWaName("."), null);
+  assert.equal(tidyWaName("Scoutly"), null);
+  assert.equal(tidyWaName(undefined), null);
+});
+
+test("a clearly new request is told apart from an answer", () => {
+  for (const t of ["I'm looking for a fridge", "who sells Hilux brake pads", "selling my Defy fridge $120", "lookin 4 a bed in byo", "ndiri kutsvaga firiji yakashandiswa", "Samsung TV for sale"])
+    assert.ok(isFreshRequest(t), t);
+  for (const t of ["$200", "yes please", "next week", "Bulawayo", "around 150 dollars"])
+    assert.ok(!isFreshRequest(t), t);
 });

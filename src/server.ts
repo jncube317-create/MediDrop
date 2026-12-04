@@ -55,7 +55,12 @@ interface WaMessage {
   document?: { id?: string; filename?: string; mime_type?: string; caption?: string };
 }
 
-function toIncoming(msg: WaMessage): Incoming {
+function toIncoming(msg: WaMessage, waName?: string): Incoming {
+  const base = toMessage(msg);
+  return waName ? { ...base, waName } : base;
+}
+
+function toMessage(msg: WaMessage): Incoming {
   if (msg.type === "text" && msg.text?.body) return { from: msg.from, kind: "text", text: msg.text.body };
   const replyId = msg.interactive?.button_reply?.id ?? msg.interactive?.list_reply?.id;
   if (msg.type === "interactive" && replyId) return { from: msg.from, kind: "reply", id: replyId };
@@ -80,12 +85,14 @@ async function processWebhook(body: unknown): Promise<void> {
         }
       }
       const messages = (value.messages as WaMessage[] | undefined) ?? [];
+      // WhatsApp profile names, so a new person isn't asked to type theirs. Never logged.
+      const names = new Map(((value.contacts as { wa_id?: string; profile?: { name?: string } }[] | undefined) ?? []).map((c) => [c.wa_id ?? "", c.profile?.name ?? ""]));
       for (const msg of messages) {
         if (alreadySeen(msg.id)) continue;
         // Log the type only. Never message text.
         console.log(`[IN] ${msg.type} from ...${msg.from.slice(-4)}`);
         try {
-          await handleIncoming(toIncoming(msg));
+          await handleIncoming(toIncoming(msg, names.get(msg.from) || undefined));
         } catch (err) {
           console.error("[BOT] error handling message:", err instanceof Error ? err.stack : err);
         }

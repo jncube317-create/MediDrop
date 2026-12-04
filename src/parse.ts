@@ -267,3 +267,17 @@ export function understand(text: string, cities: { key: string; name: string }[]
   }
   return out;
 }
+
+/** WhatsApp profile name → a first name we can use ("~ Tino M. 🇿🇼" → "Tino M"). Null if nothing usable. */
+export function tidyWaName(raw?: string | null): string | null {
+  if (!raw) return null;
+  const words = raw.normalize("NFKC").replace(/[^\p{L}\p{M}' -]/gu, " ").split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w));
+  const name = words.slice(0, 2).join(" ");
+  return name.length >= 2 && name.length <= 30 && !/scoutly/i.test(name) ? name : null;
+}
+
+/** "I'm looking for…", "who sells…", "selling my…", "ndiri kutsvaga…": clearly a new request, not an answer. */
+export function isFreshRequest(text: string): boolean {
+  if (text.trim().split(/\s+/).length < 3) return false;
+  return /\b(?:i'?m|i am|im)\s+(?:looking|searching)\s+for\b|\blook(?:ing|in)\s+(?:for|4)\b|\bwho\s+(?:sells|has)\b|\bwhere\s+can\s+i\s+(?:get|buy|find)\b|\bi\s+(?:want|need)\s+to\s+buy\b|\b(?:i'?m|i am|im)\s+selling\b|\bselling\s+(?:my|a|an)\b|\bfor\s+sale\b|\bndiri\s+ku(?:tsvaga|tengesa)\b|\bngi(?:ya)?thengisa\b|\bngidinga\b|\bngifuna\b/i.test(text);
+}
