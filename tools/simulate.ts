@@ -296,6 +296,9 @@ async function main(): Promise<void> {
   }
 
   try {
+    // Swaps are free in production until further notice (FREE ON). Most checks below test the paid credit
+    // flow, so it's switched off here and tested on its own near the end.
+    await send(ADMIN, { text: "FREE OFF" });
     // ---- photos are served for the cards
     const img = await fetch(`http://localhost:${BOT_PORT}/img/np300.jpg`);
     check(img.ok && img.headers.get("content-type") === "image/jpeg", "demo photos are served at /img/…");
@@ -1084,7 +1087,7 @@ async function main(): Promise<void> {
       check(!has(n, NEW2, /What's your budget|budget\?/i) && has(n, NEW2, /up to \$120/), "a budget read from the message skips the budget question (fewer messages)");
       await send(NEW2, { text: "MENU" });
       check(/1 credit = 1 number swap/.test(aiLastSystem), "the AI is only given Scoutly's own help text as facts");
-      check(/always say they get 3 free credits/.test(aiLastSystem) && /\$1 = 2 credits · \$3 = 7 credits · \$5 = 13 credits/.test(aiLastSystem), "cost questions: the AI must mention the 3 free credits and the credit prices");
+      check(/If the facts say it is free right now, say it is free\. Otherwise say they get 3 free credits/.test(aiLastSystem) && /\$1 = 2 credits · \$3 = 7 credits · \$5 = 13 credits/.test(aiLastSystem), "cost questions (FREE OFF): the AI gives the 3 free credits and the credit prices; when free, it says it's free");
       n = await send(NEW2, { text: "zvinodhura marii kushandisa Scoutly?" });
       check(has(n, NEW2, /Kutsvaga uye kuisa zvinhu ndekwemahara/) && has(n, NEW2, /Talk to a person/), "a question gets a short answer in their language, plus Find / Sell / Talk to a person");
       n = await send(NEW2, { text: "ngicela usizo" });
@@ -1196,6 +1199,25 @@ async function main(): Promise<void> {
         await send(IPHONEBUYER, { text: "Looking for an iPhone" }, 700);
         n = await send(IPHONEBUYER, { reply: "qb:skip" }, 700);
         check(has(n, IPHONEBUYER, /iPhone 12/) && !has(n, IPHONEBUYER, /laptop/i), "search shows the iPhone and not the laptop");
+
+        // ---- FREE ON (the production default): a whole swap with no credits used or mentioned
+        n = await send(ADMIN, { text: "FREE ON" });
+        check(has(n, ADMIN, /Free swaps: \*ON\*/), "admin turns free swaps on");
+        n = await send(IPHONEBUYER, { text: "Looking for an iPhone" }, 700);
+        n = await send(IPHONEBUYER, { reply: "qb:skip" }, 700);
+        const intId = n.map((m) => m.options.join(" ")).join(" ").match(/int:(O-\d+):(N-\d+)/);
+        check(Boolean(intId) && has(n, IPHONEBUYER, /Swapping numbers is free/) && !has(n, IPHONEBUYER, /\d credits?\b|My credits|Get credits/), "free: results say swapping is free, no credit talk or credit buttons");
+        n = await send(IPHONEBUYER, { reply: `int:${intId?.[1]}:${intId?.[2]}` }, 600);
+        check(has(n, IPHONEBUYER, /We've asked Tsitsi[\s\S]*We'll tell you as soon as they reply/) && has(n, PHONESELLER, /Accept to swap numbers\. It's free\./), "free: interest sent with no hold, the seller sees 'It's free'");
+        const leadId = n.map((m) => m.options.join(" ")).join(" ").match(/sell:yes:(L\d+)/)?.[1];
+        n = await send(PHONESELLER, { reply: `sell:yes:${leadId}` }, 700);
+        check(has(n, IPHONEBUYER, /You're connected with/) && has(n, PHONESELLER, /New customer/), "free: the swap happens");
+        n = await send(ADMIN, { text: `LOOKUP ${IPHONEBUYER}` });
+        n = await send(IPHONEBUYER, { text: "CREDITS" });
+        check(has(n, IPHONEBUYER, /Swapping numbers and shop numbers are free right now[\s\S]*You have \*3 credits\*/), "free: CREDITS says it's free, and the 3 welcome credits are untouched");
+        n = await send(IPHONEBUYER, { text: "MENU" });
+        check(!has(n, IPHONEBUYER, /menu:credits/), "free: no My credits in the menu");
+        await send(ADMIN, { text: "FREE OFF" });
         await send(IPHONEBUYER, { text: "MENU" });
       }
       n = await send(ADMIN, { text: "STATS" });

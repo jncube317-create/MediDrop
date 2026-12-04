@@ -325,7 +325,7 @@ let msgMonth = "";
 let msgCount = 0;
 let tplCount = 0;
 let msgWarned = 0; // last warning level sent to the admin this month (800, 1000)
-const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned, tplMode, words: extraWords() });
+const seqs = () => ({ needSeq, listingSeq, leadSeq, adSeq, purchaseSeq, productSeq, msgMonth, msgCount, tplCount, msgWarned, tplMode, freeSwaps, words: extraWords() });
 const maxNum = (ids: Iterable<string>) => Math.max(0, ...[...ids].map((id) => Number(id.replace(/\D/g, "")) || 0));
 
 /** Loads saved data (if Supabase is set), then adds the demo samples. Call once before serving. */
@@ -356,6 +356,7 @@ export async function initState(): Promise<void> {
     tplCount = saved.tplCount ?? 0;
     msgWarned = saved.msgWarned ?? 0;
     tplMode = saved.tplMode ?? "off";
+    freeSwaps = saved.freeSwaps ?? true;
     setExtraWords(saved.words);
     tidyShopData();
     recategoriseListings();
@@ -429,7 +430,9 @@ const replyId = (m: Incoming) => (m.kind === "reply" ? m.id : "");
 const nameOf = (phone: string) => users.get(phone)?.profile?.name ?? users.get(phone)?.name ?? "Someone";
 const cityName = (key: string | null) => (key ? getCity(key)?.name ?? key : "your town");
 const catName = (key: string) => getCategory(key)?.name ?? key;
-const costOf = (category: string) => getCategory(category)?.swapCost ?? 1;
+const costOf = (category: string) => (freeSwaps ? 0 : getCategory(category)?.swapCost ?? 1);
+/** Holds credits for a swap, or nothing at all while swaps are free. */
+const holdCredits = (phone: string, key: string, amount: number) => (freeSwaps || amount <= 0 ? true : ledger.hold(phone, key, amount));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const credits = (n: number) => plural(n, "credit");
 const isSample = (phone: string) => phone.startsWith("26300");
@@ -590,7 +593,7 @@ export async function handleIncoming(m: Incoming): Promise<void> {
   const delivered = me?.held?.length ? await deliverHeld(me) : 0;
   // The template's "Show me" button: the held updates are the answer. Nothing held (already seen) → the menu.
   if (m.kind === "reply" && m.id === "held:show") return delivered ? undefined : void (me ? await showMenu(me, "You're all caught up ✅") : undefined);
-  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on0]-\d|templates\b|words?\b|unword\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
+  if (isAdmin(m.from) && /^(stats|lookup|grant|verify|ads|products|add\s+\S|pharmacy\s+\+?\d|unpharmacy\s+\+?\d|shop\s+\+?\d|unshop\s+\+?\d|ban\s+\+?\d|unban\s+\+?\d|pause\s+o-\d|resume\s+o-\d|reply\s+\+?\d|prices?\s+\+?\d|move\s+[on0]-\d|templates\b|free\b|words?\b|unword\b)/i.test(textOf(m))) return adminCommand(m.from, textOf(m));
   if (isAdmin(m.from) && m.kind === "image" && /^\s*(add|photo)\b/i.test(m.caption ?? "")) return adminProductPhoto(m.from, m.mediaId, m.caption ?? "");
   if (isAdmin(m.from) && m.kind === "reply" && /^shop:(ok|no):\d+$/.test(m.id)) {
     const [, verdict, phone] = m.id.split(":");
@@ -1305,7 +1308,9 @@ function HOW_IT_WORKS(): string {
     `🔎 *Looking for something?* Type it in one message, e.g. _"pre-loved fridge under $100"_ or _"plumber this week"_. We show you who has it, cheapest first. For services, providers send you quotes to compare.`,
     `🏷️ *Selling or offering a service?* List it once with photos. People looking for it are sent to you. No more posting in groups and hoping.`,
     `🤝 *How a swap works*\n1. You tap *I'm interested* on something (or someone is interested in yours).\n2. The other person sees your name, town and what you're after. *Never your number.*\n3. Only if they say *yes* do you both get each other's number and a chat link.`,
-    `💳 *How credits work*\n• *1 credit = 1 number swap.* Both people use 1 credit each.\n• Searching, posting, listing and looking are *free*.\n• When you tap *I'm interested*, 1 credit goes *on hold*. It isn't spent yet.\n• It's only used if the swap happens. If they say no, don't reply in 48 hours, or it's already sold, *you get it back*.\n• *Free credits:* you get ${WELCOME_CREDITS} when you join, and they don't expire.\n• *Bought credits never expire* either, and we use your free ones first.\n• Need more? ${bundles}, paid with EcoCash or OneMoney.\n• Type *CREDITS* to see your balance.`,
+    freeSwaps
+      ? `💳 *It's free right now*\n• Searching, listing and swapping numbers are all *free*.\n• Numbers are only swapped when *both people agree*.`
+      : `💳 *How credits work*\n• *1 credit = 1 number swap.* Both people use 1 credit each.\n• Searching, posting, listing and looking are *free*.\n• When you tap *I'm interested*, 1 credit goes *on hold*. It isn't spent yet.\n• It's only used if the swap happens. If they say no, don't reply in 48 hours, or it's already sold, *you get it back*.\n• *Free credits:* you get ${WELCOME_CREDITS} when you join, and they don't expire.\n• *Bought credits never expire* either, and we use your free ones first.\n• Need more? ${bundles}, paid with EcoCash or OneMoney.\n• Type *CREDITS* to see your balance.`,
     `🔒 *Your number:* by using ${env.APP_NAME} you agree that we share your phone number with another person *only when you both agree* to swap. Never before.`,
     `Type MENU, TERMS or STOP (alerts off) any time.`,
     LIABILITY,
@@ -1315,7 +1320,7 @@ function HOW_IT_WORKS(): string {
 async function showTerms(to: string): Promise<void> {
   await wa.sendText(
     to,
-    `*${env.APP_NAME} rules*\n\n1. ${env.APP_NAME} only connects buyers and sellers. We don't sell, deliver or guarantee anything, and we aren't responsible for any deal, payment or item.\n2. No illegal goods or services, e.g. drugs, weapons, stolen goods, fake documents, counterfeit goods or protected wildlife. Posts like these are blocked and accounts removed.\n3. Be honest about items and prices. Listings with 3 confirmed reports are paused.\n4. By using ${env.APP_NAME} you consent to us sharing your phone number with another user *only after you both agree* to swap numbers. We never show it in listings, searches or profiles before that.\n5. A swap uses 1 credit from each side. Credits are only used when a swap actually happens; credits on hold come back if it doesn't. Searching, posting and listing are free.\n6. Stay safe: meet in public, check the item or work, and never pay a deposit before you've seen it.\n\nType MENU to continue.`,
+    `*${env.APP_NAME} rules*\n\n1. ${env.APP_NAME} only connects buyers and sellers. We don't sell, deliver or guarantee anything, and we aren't responsible for any deal, payment or item.\n2. No illegal goods or services, e.g. drugs, weapons, stolen goods, fake documents, counterfeit goods or protected wildlife. Posts like these are blocked and accounts removed.\n3. Be honest about items and prices. Listings with 3 confirmed reports are paused.\n4. By using ${env.APP_NAME} you consent to us sharing your phone number with another user *only after you both agree* to swap numbers. We never show it in listings, searches or profiles before that.\n5. ${freeSwaps ? "Searching, listing and swapping numbers are free right now." : "A swap uses 1 credit from each side. Credits are only used when a swap actually happens; credits on hold come back if it doesn't. Searching, posting and listing are free."}\n6. Stay safe: meet in public, check the item or work, and never pay a deposit before you've seen it.\n\nType MENU to continue.`,
   );
 }
 
@@ -1345,7 +1350,7 @@ async function askRole(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendButtons(
       u.phone,
-      `Welcome to ${env.APP_NAME}, ${u.name} 👋 🎁 You have ${WELCOME_CREDITS} free credits.\n\nWhat brings you here?\n\n🔎 *Buying:* tell us what you need and see who's selling it.\n🏷️ *Selling:* list items or services once and buyers come to you.\n🏪 *Shop owner:* send your prices and shoppers comparing prices find you.\n\n${QUICK_HINT}`,
+      `Welcome to ${env.APP_NAME}, ${u.name} 👋 ${freeSwaps ? "🎁 Everything is free right now." : `🎁 You have ${WELCOME_CREDITS} free credits.`}\n\nWhat brings you here?\n\n🔎 *Buying:* tell us what you need and see who's selling it.\n🏷️ *Selling:* list items or services once and buyers come to you.\n🏪 *Shop owner:* send your prices and shoppers comparing prices find you.\n\n${QUICK_HINT}`,
       [
         { id: "role:buy", title: "🔎 I'm buying" },
         { id: "role:sell", title: "🏷️ I'm selling" },
@@ -1388,7 +1393,9 @@ async function finishSignup(u: User): Promise<void> {
   const ask = u.firstAsk ?? null;
   const intent = ask ? firstIntent(ask) : null;
   u.firstAsk = null;
-  const credit = `🎁 Welcome, ${u.name}! You have ${WELCOME_CREDITS} free credits. Searching and listing are free; a number swap uses 1 credit, only when both sides agree.`;
+  const credit = freeSwaps
+    ? `🎁 Welcome, ${u.name}! Everything on ${env.APP_NAME} is free right now: searching, listing and swapping numbers. Numbers are only swapped when both sides agree.`
+    : `🎁 Welcome, ${u.name}! You have ${WELCOME_CREDITS} free credits. Searching and listing are free; a number swap uses 1 credit, only when both sides agree.`;
   if (intent === "find" && ask) {
     if (await refusedAsBanned(u, ask)) return;
     await wa.sendText(u.phone, `${credit}\n\nNow, your search 👇`);
@@ -1671,6 +1678,11 @@ function inWindow(phone: string): boolean {
  * Scoutly's second number; their "Hi" opens the 24 hours and the bot delivers the update for free).
  */
 type TemplateMode = "on" | "important" | "off";
+/** Zolile, 4 Dec 2026: swaps (and shop numbers) are free until further notice. Admin: FREE ON / FREE OFF. */
+let freeSwaps = true;
+/** Would this cost the person credits right now? */
+const charged = (cost: number) => !freeSwaps && cost > 0;
+
 let tplMode: TemplateMode = "off"; // Zolile, 2 Dec: no paid templates until Scoutly earns; admin nudges instead
 const IMPORTANT_UPDATE = /is interested|sent a quote|replied to|accepted|swap numbers|numbers swapped|here's their number|got your shop's number|payment|credits added|wants to swap/i;
 
@@ -2279,7 +2291,7 @@ async function listProductShops(u: User, productId: string): Promise<void> {
   if (live.length === 1) return showShopCard(u, live[0]!.shop, null); // one shop: skip the list (saves a tap and a message)
   await wa.sendList(
     u.phone,
-    `Shops with *${fit(p.name, 50)}*, cheapest first. Tap one to see its area and hours. A shop's number costs ${credits(SHOP_CONTACT_COST)}.`,
+    `Shops with *${fit(p.name, 50)}*, cheapest first. Tap one to see its area and hours.${freeSwaps ? "" : ` A shop's number costs ${credits(SHOP_CONTACT_COST)}.`}`,
     "Shops",
     livePrices(p).slice(0, 10).map((x) => ({ id: `cmp:shop:${x.shop}`, title: fit(users.get(x.shop)?.shop?.name ?? nameOf(x.shop), 24), description: fit(`${formatUsd(x.cents)}${users.get(x.shop)?.shop?.area ? ` · ${SHOP_AREAS[users.get(x.shop)!.shop!.area!]}` : ""} · ${ageLabel(x.at)}`, 72) })),
     "Shops",
@@ -2327,7 +2339,7 @@ async function showMenu(u: User, greeting: string): Promise<void> {
         { id: "menu:sell", title: "🏷️ Sell or offer", description: "List an item or service once. Buyers come to you." },
         { id: "menu:posts", title: "My posts", description: "See, close or mark as sold. Rate people." },
         { id: "menu:profile", title: "🪪 My profile", description: u.profile ? `${fit(u.profile.name, 40)} · tap to view or edit` : "Set it up: name, photo, about you." },
-        { id: "menu:credits", title: "My credits", description: `Balance: ${credits(ledger.balance(u.phone))}` },
+        ...(freeSwaps ? [] : [{ id: "menu:credits", title: "My credits", description: `Balance: ${credits(ledger.balance(u.phone))}` }]),
         { id: "menu:ads", title: "📣 Advertise", description: "Show your business in search results." },
         { id: "menu:city", title: "Change my town", description: `Now: ${cityName(u.city)}` },
         { id: "menu:help", title: "How it works" },
@@ -2728,7 +2740,7 @@ async function searchOptions(u: User, need: Need, intro: string): Promise<void> 
       : [
           { id: `alert:on:${need.id}`, title: "🔔 Alert me" },
           { id: `edit:menu:${need.id}`, title: "✏️ Edit search" },
-          { id: "menu:credits", title: "💳 My credits" },
+          ...(freeSwaps ? [] : [{ id: "menu:credits", title: "💳 My credits" }]),
         ],
   );
 }
@@ -2739,7 +2751,7 @@ function resultsNote(u: User, count: number, cost: number): string {
   const many = count === 1 ? "1 match so far. Tap *🔔 Alert me* and we'll send you new ones as they're listed." : `${count} matches, best first.`;
   if (have < cost)
     return `${many}\n\n⚠️ *You have ${credits(have)}*, so you can't swap numbers yet. Get ${credits(BUNDLES[0]?.credits ?? 2)} for ${formatUsd(BUNDLES[0]?.cents ?? 100).replace(".00", "")}.`;
-  return `${many} Tap *I'm interested* on a card and we'll ask the seller. Swapping numbers uses ${credits(cost)} (you have ${have}).`;
+  return `${many} Tap *I'm interested* on a card and we'll ask the seller. ${charged(cost) ? `Swapping numbers uses ${credits(cost)} (you have ${have}).` : "Swapping numbers is free."}`;
 }
 
 async function editMenu(u: User, needId: string): Promise<void> {
@@ -3077,7 +3089,7 @@ async function checkListing(l: Listing, tellOwner: boolean): Promise<void> {
     owner.shopInvitedAt = Date.now();
     track("shop_suggested", l.owner, { id: l.id });
     if (tellOwner)
-      await tell(l.owner, `🏪 It sounds like you run a shop. Shops on ${env.APP_NAME} can send a price list, show up in price comparisons, and customers can get your number for 1 credit.\n\nWant that? Type *SHOP* to apply (free; we check and approve). Or carry on as you are.`);
+      await tell(l.owner, `🏪 It sounds like you run a shop. Shops on ${env.APP_NAME} can send a price list, show up in price comparisons, and customers can get your number${freeSwaps ? "" : " for 1 credit"}.\n\nWant that? Type *SHOP* to apply (free; we check and approve). Or carry on as you are.`);
     if (env.ADMIN_PHONE) await tell(env.ADMIN_PHONE, `🏪 ${nameOf(l.owner)} (${prettyPhone(l.owner)}) looks like a shop (listing ${l.id} "${fit(l.title, 50)}"). ${tellOwner ? "They've been invited to type SHOP." : "Invite them, or approve with SHOP " + l.owner.replace(/^263/, "0")}`);
   }
 }
@@ -3153,7 +3165,7 @@ function shopAreaLabel(s: NonNullable<User["shop"]>): string {
 async function sendShopList(u: User, need: Need, shops: User[]): Promise<void> {
   await wa.sendList(
     u.phone,
-    `🏪 *Shops that sell ${catName(need.category).toLowerCase()}* (${shops.length}). Tap one to see it. A shop's number costs ${credits(SHOP_CONTACT_COST)}, or tap *Ask all shops* below and they'll reply here for free.`,
+    `🏪 *Shops that sell ${catName(need.category).toLowerCase()}* (${shops.length}). Tap one to see it${freeSwaps ? " and get its number free" : `. A shop's number costs ${credits(SHOP_CONTACT_COST)}`}, or tap *Ask all shops* below and they'll reply here.`,
     "See shops",
     shops.slice(0, 10).map((s) => ({ id: `shopc:${s.phone}:${need.id}`, title: fit(s.shop!.name, 24), description: fit(`${shopAreaLabel(s.shop!)} · ${s.shop!.details}`, 72) })),
     "Shops",
@@ -3180,7 +3192,7 @@ async function showShopCard(u: User, shopPhone: string, needId: string | null): 
   const reply = needId ? needs.get(needId)?.shopAsks?.find((a) => a.shop === shopPhone && a.reply)?.reply : null;
   await wa.sendButtons(
     u.phone,
-    `🏪 *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}${reply ? `\n\n💬 They replied: "${reply}"` : ""}\n\nGet their WhatsApp number and chat link for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(u.phone)}). You pay once; after that this shop's number is always free for you.`,
+    `🏪 *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}${reply ? `\n\n💬 They replied: "${reply}"` : ""}\n\n${freeSwaps ? "Get their WhatsApp number and chat link. It's free." : `Get their WhatsApp number and chat link for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(u.phone)}). You pay once; after that this shop's number is always free for you.`}`,
     [
       { id: `shopget:${shopPhone}:${needId ?? "-"}`, title: "📞 Get number" },
       { id: "menu:main", title: "Main menu" },
@@ -3197,7 +3209,7 @@ async function getShopNumber(u: User, shopPhone: string, needId: string | null):
   const key = shopKey(u.phone, shopPhone);
   const paidBefore = ledger.hasSpent(key);
   if (!paidBefore) {
-    if (!ledger.spend(u.phone, SHOP_CONTACT_COST, key)) {
+    if (!freeSwaps && !ledger.spend(u.phone, SHOP_CONTACT_COST, key)) {
       u.pendingShop = { shop: shopPhone, needId };
       track("out_of_credits", u.phone, { role: "buyer", category: "shop" });
       return void (await wa.sendButtons(
@@ -3214,7 +3226,7 @@ async function getShopNumber(u: User, shopPhone: string, needId: string | null):
   const need = needId ? needs.get(needId) : undefined;
   await wa.sendText(
     u.phone,
-    `✅ *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}\n\n📞 ${prettyPhone(shopPhone)}\n💬 Tap to chat: ${chatLink(shopPhone, SCOUTLY_HELLO)}\n\nCheck the item in the shop before you pay, and ask for a receipt and the warranty.\n\n${paidBefore ? "Already unlocked: no credit used." : `${credits(SHOP_CONTACT_COST)} used.`} Balance: ${credits(ledger.balance(u.phone))}.\n${LIABILITY}`,
+    `✅ *${s.name}*\n📍 ${shopAreaLabel(s)}\n🕒 ${s.details}\n\n📞 ${prettyPhone(shopPhone)}\n💬 Tap to chat: ${chatLink(shopPhone, SCOUTLY_HELLO)}\n\nCheck the item in the shop before you pay, and ask for a receipt and the warranty.\n\n${freeSwaps ? "" : `${paidBefore ? "Already unlocked: no credit used." : `${credits(SHOP_CONTACT_COST)} used.`} Balance: ${credits(ledger.balance(u.phone))}.\n`}${LIABILITY}`,
   );
   if (!paidBefore)
     await tell(shopPhone, `📲 *${nameOf(u.phone)}* got your shop's number through Scoutly${need ? `, looking for "${fit(need.text, 60)}"` : ""}. They may message you on WhatsApp soon.`);
@@ -3229,7 +3241,7 @@ async function askAllShops(u: User, needId: string): Promise<void> {
   if (!shops.length) return void (await wa.sendText(u.phone, "No shops sell this on Scoutly yet. Tap *Alert me* on your search and we'll tell you when one joins."));
   need.shopAsks = shops.map((s) => ({ shop: s.phone, status: "ASKED", reply: null, at: Date.now() }));
   track("shops_asked", u.phone, { category: need.category, shops: shops.length });
-  await wa.sendText(u.phone, `📣 Sent to ${plural(shops.length, "shop")}. Their replies will come here. Reading a reply is free; a shop's number uses ${credits(SHOP_CONTACT_COST)}.`);
+  await wa.sendText(u.phone, `📣 Sent to ${plural(shops.length, "shop")}. Their replies will come here. ${freeSwaps ? "Getting a shop's number is free." : `Reading a reply is free; a shop's number uses ${credits(SHOP_CONTACT_COST)}.`}`);
   for (const s of shops)
     await wa.sendButtons(
       s.phone,
@@ -3273,7 +3285,7 @@ async function sendShopOffer(u: User, reply: string): Promise<void> {
   await wa.sendText(u.phone, "👍 Sent to the buyer. If they want it, they'll get your number and message you.");
   await wa.sendButtons(
     need.owner,
-    `🏪 *${u.shop.name}* (${shopAreaLabel(u.shop)}) replied to "${fit(need.text, 50)}":\n\n💬 "${reply}"\n\nGet their number for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(need.owner)}).`,
+    `🏪 *${u.shop.name}* (${shopAreaLabel(u.shop)}) replied to "${fit(need.text, 50)}":\n\n💬 "${reply}"\n\n${freeSwaps ? "Get their number free." : `Get their number for ${credits(SHOP_CONTACT_COST)} (you have ${ledger.balance(need.owner)}).`}`,
     [
       { id: `shopget:${u.phone}:${need.id}`, title: "📞 Get number" },
       { id: "menu:main", title: "Main menu" },
@@ -3507,7 +3519,7 @@ async function createListing(u: User): Promise<void> {
   await checkListing(l, true); // Haiku: right category? sounds like a shop?
   await wa.sendText(
     u.phone,
-    `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.${l.townPrices?.length ? `\n\n💵 ${townPriceLine(l.townPrices)}\nCustomers see the price for their own town. To change it, type *PRICES* and your new prices.` : ""}\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`,
+    `✅ *You're listed* (${l.id})\n\n${l.kind === "item" && l.category !== "pharmacy" ? "🛍️ Your item is live in *Scoutly Marketplace*, where anyone browsing can see it, and we'll match it to people searching for it. " : ""}When someone ${l.kind === "item" ? "looks for this" : "posts a matching job"}, it comes to you here. No more posting in groups and hoping.${l.townPrices?.length ? `\n\n💵 ${townPriceLine(l.townPrices)}\nCustomers see the price for their own town. To change it, type *PRICES* and your new prices.` : ""}${freeSwaps ? "\n\nSwapping numbers is free." : `\n\nYou have ${credits(ledger.balance(u.phone))}. A swap uses ${credits(cat.swapCost)}, only when you accept.`}`,
   );
 
   // Open posts from before this listing existed.
@@ -3548,7 +3560,7 @@ async function buyerInterested(u: User, listingId: string, needId: string | null
 
   const cost = costOf(l.category);
   const leadId = `L${++leadSeq}`;
-  if (!ledger.hold(u.phone, `${leadId}:c`, cost)) {
+  if (!holdCredits(u.phone, `${leadId}:c`, cost)) {
     u.pendingCard = { listingId, needId };
     track("out_of_credits", u.phone, { role: "buyer", category: l.category });
     await wa.sendButtons(
@@ -3567,7 +3579,7 @@ async function buyerInterested(u: User, listingId: string, needId: string | null
   };
   leads.set(lead.id, lead);
   track("interest_sent", u.phone, { category: l.category, condition: l.condition });
-  await wa.sendText(u.phone, `👍 We've asked ${nameOf(l.owner)} about the *${fit(l.title, 40)}*. ${credits(cost)} on hold, and they come back if they say no.`);
+  await wa.sendText(u.phone, `👍 We've asked ${nameOf(l.owner)} about the *${fit(l.title, 40)}*. ${charged(cost) ? `${credits(cost)} on hold, and they come back if they say no.` : "We'll tell you as soon as they reply."}`);
   if (l.sample) {
     setTimeout(() => void sellerResponds(l.owner, lead.id, true), env.SAMPLE_REPLY_SECONDS * 1000);
     return;
@@ -3575,7 +3587,7 @@ async function buyerInterested(u: User, listingId: string, needId: string | null
   const need = needId ? needs.get(needId) : undefined;
   await wa.sendButtons(
     l.owner,
-    `🙋 *${nameOf(u.phone)} is interested* in your ${fit(l.title, 40)} (${priceLabel(l)})\n💵 Their budget: ${(need && budgetOf(need)) ?? "not given"}\n⏱ ${need ? whenLabel(need) : "Not given"}\n📍 ${cityName(users.get(u.phone)?.city ?? null)}\n\nAccept to swap numbers. Uses ${credits(cost)} (you have ${ledger.balance(l.owner)}).`,
+    `🙋 *${nameOf(u.phone)} is interested* in your ${fit(l.title, 40)} (${priceLabel(l)})\n💵 Their budget: ${(need && budgetOf(need)) ?? "not given"}\n⏱ ${need ? whenLabel(need) : "Not given"}\n📍 ${cityName(users.get(u.phone)?.city ?? null)}\n\nAccept to swap numbers.${charged(cost) ? ` Uses ${credits(cost)} (you have ${ledger.balance(l.owner)}).` : " It's free."}`,
     [
       { id: `sell:yes:${lead.id}`, title: "Accept" },
       { id: `sell:no:${lead.id}`, title: "Decline" },
@@ -3592,12 +3604,12 @@ async function sellerResponds(to: string, leadId: string, accept: boolean): Prom
   if (!l) return;
   if (!accept) {
     moveLead(lead, "PASSED");
-    ledger.release(`${lead.id}:c`);
+    const back = ledger.release(`${lead.id}:c`);
     await tell(to, "Okay, we've let them know.");
-    await wa.sendText(lead.customer, `${nameOf(to)} can't help with the ${fit(l.title, 40)} this time. Your ${credits(lead.cost)} are back.`);
+    await wa.sendText(lead.customer, `${nameOf(to)} can't help with the ${fit(l.title, 40)} this time.${back ? ` Your ${credits(lead.cost)} are back.` : ""}`);
     return;
   }
-  if (!ledger.hold(to, lead.id, lead.cost)) {
+  if (!holdCredits(to, lead.id, lead.cost)) {
     const u = users.get(to);
     if (u) u.pendingLeadId = lead.id;
     track("out_of_credits", to, { role: "seller", category: l.category });
@@ -3653,7 +3665,7 @@ async function providerResponds(u: User, leadId: string, yes: boolean): Promise<
     moveLead(lead, "PASSED");
     return void (await wa.sendText(to, "Okay, we won't send that one again."));
   }
-  if (ledger.balance(to) < lead.cost) {
+  if (charged(lead.cost) && ledger.balance(to) < lead.cost) {
     u.pendingLeadId = lead.id;
     track("out_of_credits", to, { role: "provider", category: need.category });
     await wa.sendButtons(to, `You need ${credits(lead.cost)} to quote. You have ${credits(ledger.balance(to))}.\n\nBuy credits and you can quote straight after payment.`, [
@@ -3675,14 +3687,14 @@ async function submitQuote(u: User, quote: string | null): Promise<void> {
   u.step = "MENU";
   u.reprompt = null;
   if (!lead || lead.status !== "OFFERED") return void (await wa.sendText(u.phone, "This job has closed."));
-  if (!ledger.hold(u.phone, lead.id, lead.cost)) {
+  if (!holdCredits(u.phone, lead.id, lead.cost)) {
     u.pendingLeadId = lead.id;
     return void (await wa.sendButtons(u.phone, `You need ${credits(lead.cost)} to quote.`, [{ id: "menu:credits", title: "Buy credits" }]));
   }
   lead.quote = quote;
   moveLead(lead, "INTERESTED");
   track("quote_sent", u.phone, { has_price: quote !== null });
-  await wa.sendText(u.phone, `👍 Quote sent. ${credits(lead.cost)} on hold, and they come back if the customer says no.`);
+  await wa.sendText(u.phone, `👍 Quote sent.${charged(lead.cost) ? ` ${credits(lead.cost)} on hold, and they come back if the customer says no.` : " We'll tell you when the customer replies."}`);
   await introduceProvider(lead);
 }
 
@@ -3691,7 +3703,7 @@ async function sampleQuote(leadId: string): Promise<void> {
   const need = lead?.needId ? needs.get(lead.needId) : undefined;
   const l = lead ? listings.get(lead.offerId) : undefined;
   if (!lead || !need || !l || lead.status !== "OFFERED" || need.status !== "OPEN") return;
-  if (!ledger.hold(lead.provider, lead.id, lead.cost)) return;
+  if (!holdCredits(lead.provider, lead.id, lead.cost)) return;
   lead.quote = l.sampleQuote;
   moveLead(lead, "INTERESTED");
   await introduceProvider(lead);
@@ -3703,7 +3715,7 @@ async function introduceProvider(lead: Lead, again = false): Promise<void> {
   if (!l || !need) return;
   await wa.sendButtons(
     lead.customer,
-    `🙋 *${nameOf(l.owner)}* ${again ? "" : "sent a quote "}for "${fit(need.text, 50)}"\n\n💵 *${lead.quote ?? "No price yet: ask when you chat"}*\n${badges(l)}\n🏷️ ${catName(l.category)}${serviceTownPrice(l, need.city) ? ` · ${serviceTownPrice(l, need.city)}` : ""}\n"${fit(l.text, 150)}"\n\nSwap numbers? Uses ${credits(lead.cost)} (you have ${ledger.balance(lead.customer)}).`,
+    `🙋 *${nameOf(l.owner)}* ${again ? "" : "sent a quote "}for "${fit(need.text, 50)}"\n\n💵 *${lead.quote ?? "No price yet: ask when you chat"}*\n${badges(l)}\n🏷️ ${catName(l.category)}${serviceTownPrice(l, need.city) ? ` · ${serviceTownPrice(l, need.city)}` : ""}\n"${fit(l.text, 150)}"\n\nSwap numbers?${charged(lead.cost) ? ` Uses ${credits(lead.cost)} (you have ${ledger.balance(lead.customer)}).` : " It's free."}`,
     [
       { id: `conn:yes:${lead.id}`, title: "Swap numbers" },
       { id: `conn:no:${lead.id}`, title: "No thanks" },
@@ -3746,12 +3758,12 @@ async function customerResponds(to: string, leadId: string, accept: boolean): Pr
 
   if (!accept) {
     moveLead(lead, "DECLINED");
-    ledger.release(lead.id);
+    const back = ledger.release(lead.id);
     await wa.sendText(to, `Okay. We won't share your number with ${nameOf(lead.provider)}.`);
-    await tell(lead.provider, `The customer chose someone else this time. Your ${credits(lead.cost)} are back. Balance: ${credits(ledger.balance(lead.provider))}.`);
+    await tell(lead.provider, `The customer chose someone else this time.${back ? ` Your ${credits(lead.cost)} are back. Balance: ${credits(ledger.balance(lead.provider))}.` : ""}`);
     return;
   }
-  if (!ledger.isHeld(`${lead.id}:c`) && !ledger.hold(to, `${lead.id}:c`, lead.cost)) {
+  if (!ledger.isHeld(`${lead.id}:c`) && !holdCredits(to, `${lead.id}:c`, lead.cost)) {
     const u = users.get(to);
     if (u) u.pendingConnId = lead.id;
     track("out_of_credits", to, { role: "buyer", category: need?.category ?? "" });
@@ -3767,8 +3779,14 @@ async function customerResponds(to: string, leadId: string, accept: boolean): Pr
 /** Both sides said yes: spend the held credits and send each the other's number. */
 async function connect(lead: Lead): Promise<void> {
   if (!moveLead(lead, "CONNECTED")) return;
-  ledger.capture(lead.id);
-  ledger.capture(`${lead.id}:c`);
+  // Free swaps: credits held before FREE ON go back instead of being spent.
+  if (freeSwaps) {
+    ledger.release(lead.id);
+    ledger.release(`${lead.id}:c`);
+  } else {
+    ledger.capture(lead.id);
+    ledger.capture(`${lead.id}:c`);
+  }
   const l = listings.get(lead.offerId);
   const need = lead.needId ? needs.get(lead.needId) : undefined;
   if (l) l.jobs += 1;
@@ -4197,7 +4215,7 @@ async function showCredits(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendList(
       u.phone,
-      `💳 You have *${credits(ledger.balance(u.phone))}*${ledger.boughtLeft(u.phone) > 0 ? ` (${ledger.freeLeft(u.phone)} free + ${ledger.boughtLeft(u.phone)} bought)` : ""}.\n\nA number swap uses 1 credit from each side. Held credits come back if a swap doesn't happen. Ads use ${credits(AD_TAP_COST)} per tap.\n\n🎁 Everyone gets ${WELCOME_CREDITS} free credits when they join. We use free credits before bought ones, and no credits expire.\n\nNeed more? Buy a bundle:`,
+      `${freeSwaps ? `🎁 *Swapping numbers and shop numbers are free right now.* You don't need credits.\n\nCredits are only used for sponsored ads (${credits(AD_TAP_COST)} per tap).\n\n` : ""}💳 You have *${credits(ledger.balance(u.phone))}*${ledger.boughtLeft(u.phone) > 0 ? ` (${ledger.freeLeft(u.phone)} free + ${ledger.boughtLeft(u.phone)} bought)` : ""}.${freeSwaps ? "" : `\n\nA number swap uses 1 credit from each side. Held credits come back if a swap doesn't happen. Ads use ${credits(AD_TAP_COST)} per tap.`}\n\n🎁 Everyone gets ${WELCOME_CREDITS} free credits when they join. We use free credits before bought ones, and no credits expire.\n\nNeed more? Buy a bundle:`,
       "Buy credits",
       [
         ...BUNDLES.map((b) => ({ id: `buy:${b.key}`, title: `${credits(b.credits)} · ${formatUsd(b.cents)}`, description: `${formatUsd(Math.round(b.cents / b.credits))} per credit` })),
@@ -4480,6 +4498,14 @@ async function adminCommand(to: string, text: string): Promise<void> {
       thing.category = cat.key;
       track("category_moved", to, { id, from, to: cat.key });
       return void (await wa.sendText(to, `✅ ${id} moved from *${catName(from)}* to *${cat.name}*.`));
+    }
+    case "free": {
+      const mode = arg1.toLowerCase();
+      if (mode !== "on" && mode !== "off")
+        return void (await wa.sendText(to, `Free swaps are *${freeSwaps ? "ON" : "OFF"}*.\n\nFREE ON: swapping numbers and shop numbers cost nothing, and nobody sees credits.\nFREE OFF: swaps use credits again (sponsored ads always do).`));
+      freeSwaps = mode === "on";
+      track("free_mode", to, { on: freeSwaps });
+      return void (await wa.sendText(to, `✅ Free swaps: *${mode.toUpperCase()}*.${freeSwaps ? " Swaps and shop numbers are free; credits aren't mentioned." : " Swaps use credits again from now on."}`));
     }
     case "templates": {
       const mode = arg1.toLowerCase();

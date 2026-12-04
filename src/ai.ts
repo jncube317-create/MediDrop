@@ -68,7 +68,7 @@ function systemPrompt(categories: AiCategory[], towns: AiTown[], facts: string):
     "- For vague, ask which items exactly. For greeting and unclear, invite them to say what they're looking for or offering.",
     "For find and offer, leave reply empty.",
     "about: ONLY for offer. One short sentence for their profile, in English, using only what they said (what they do or sell, and their town if given), e.g. 'Catering for weddings and parties in Bulawayo.' Never add experience, prices or claims they didn't make. Otherwise empty.",
-    "If they ask what Scoutly costs or how much it is, always say they get 3 free credits when they join, and give the credit prices from the facts below.",
+    "If they ask what Scoutly costs or how much it is, answer ONLY from the facts below. If the facts say it is free right now, say it is free. Otherwise say they get 3 free credits when they join, and give the credit prices from the facts.",
     "shop: true only if they describe a shop, store, supermarket, wholesaler or a business selling many different products (not one item, not a service). Otherwise false.",
     "Hiring plates, chairs, tables, tents or cutlery for an event, and catering, is events. Buying plates, cups or pots for home is furniture.",
     "Towns (key: name): " + towns.map((t) => `${t.key}: ${t.name}`).join(", "),
