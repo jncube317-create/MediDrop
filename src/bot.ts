@@ -109,10 +109,12 @@ interface Draft {
   bundle?: string;
   profile?: Partial<Profile>;
   next?: "find" | "sell" | "menu"; // where to go after the profile is saved
+  firstProfile?: boolean; // their first profile (kept early, before the photo step)
   editing?: string; // need being changed from the results (closed and re-run)
   budgetAsked?: boolean; // the one quick budget question was already asked for this search
   understood?: boolean;
   quick?: boolean; // one-message listing (Zolile, 3 Dec)
+  replaceId?: string; // they already list this service: "Update mine" changes that listing instead of adding a second
 }
 
 /** What buyers see about a seller or service provider. */
@@ -157,6 +159,9 @@ interface User {
   pendingShop?: { shop: string; needId: string | null } | null; // shop number waiting for a top-up
   waName?: string | null; // tidied WhatsApp profile name, used at sign-up instead of asking for a name
   firstAsk?: string | null; // a new person's first message ("looking for an iPhone 13"), acted on right after sign-up
+  moreAsks?: string[]; // other requests sent before "I agree" (Ruth: an offer, then a search), done after sign-up
+  firstAskIsOffer?: boolean; // "I'm the one offering them": their first message is an offer, whatever it looked like
+  consentShown?: boolean; // the full welcome was sent once; later messages get a short reminder
   offerNeedId?: string | null; // shop typing its reply to this buyer request
   quoteLeadId: string | null;
   purchaseId: string | null;
@@ -365,6 +370,7 @@ export async function initState(): Promise<void> {
     void listWallace();
     void fuelSaverFix();
     ruthAccountingFix();
+    ruthTidy();
     void checkOldListings();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
@@ -676,8 +682,22 @@ async function conversation(m: Incoming): Promise<void> {
     if (id === "consent:no") return void (await wa.sendText(to, "No problem. We need this to connect you with people, so we can't continue without it. Type HI if you change your mind."));
     if (id === "terms") return showTerms(to);
     // Remember what they came for, so it happens straight after sign-up. Nothing is acted on before "I agree".
-    if (!id && text && firstIntent(text) && !u.firstAsk) u.firstAsk = clean(text, 300);
-    return askConsent(to, u.firstAsk ?? null);
+    if (!id && text) {
+      if (u.firstAsk && /\b(?:(?:i'?m|i am|im)\s+(?:the one\s+)?(?:offering|selling|providing)|i offer|i sell|i provide|offering them|i do (?:it|this|them))\b/i.test(text)) u.firstAskIsOffer = true;
+      else if (firstIntent(text)) {
+        if (!u.firstAsk) u.firstAsk = clean(text, 300);
+        else if ((u.moreAsks ?? []).length < 3 && clean(text, 300) !== u.firstAsk) u.moreAsks = [...(u.moreAsks ?? []), clean(text, 300)];
+      }
+    }
+    if (u.consentShown && !id) {
+      // Ruth, 6 Dec: don't repeat the whole welcome; say we've got it and point at the button.
+      return void (await wa.sendButtons(to, `Got it 👍 We'll do that as soon as you tap *I agree*. (Our rules are in the message above.)`, [
+        { id: "consent:yes", title: "I agree" },
+        { id: "terms", title: "Read the rules" },
+      ]));
+    }
+    u.consentShown = true;
+    return askConsent(to, u.firstAsk ?? null, u.firstAskIsOffer);
   }
   if (u.step === "ASK_NAME") {
     if (!text) return void (await wa.sendText(to, "Please type your first name and town, e.g. _Sizwe, Bulawayo_."));
@@ -981,6 +1001,7 @@ async function conversation(m: Incoming): Promise<void> {
       if (name.length < 2) return didntGetThat(u);
       if (await refusedAsBanned(u, name)) return;
       u.draft.profile = { ...u.draft.profile, name: clean(name, 40) };
+      setDisplayName(u, clean(name, 40)); // listings show the new name straight away (Ruth, 6 Dec)
       return askProfileAbout(u);
     }
     case "PROF_ABOUT": {
@@ -988,15 +1009,31 @@ async function conversation(m: Incoming): Promise<void> {
       if (id === "prof:aboutai" && suggest) {
         track("ai_about_used", u.phone, {});
         u.draft.profile = { ...u.draft.profile, about: suggest };
+        keepProfileSoFar(u);
         return askProfilePhoto(u);
       }
       if (text.length < 15) return void (await wa.sendText(to, "Please write a bit more (at least one full sentence), so buyers know what you do."));
       if (await refusedAsBanned(u, text)) return;
       u.draft.profile = { ...u.draft.profile, about: clean(text, 200) };
+      keepProfileSoFar(u);
       return askProfilePhoto(u);
     }
     case "PROF_PHOTO": {
-      return void (await wa.sendText(to, "Please send a *photo* (tap 📎 or 📷). A profile photo is needed before you can sell. Type MENU to do it later."));
+      if (id === "prof:skipphoto") {
+        track("profile_photo_skipped", to, {});
+        return saveProfile(u);
+      }
+      if (text && /\b(?:redo|back|change|edit|go back)\b/i.test(text) && text.length < 60) return askProfileAbout(u);
+      if (text.length >= 15) {
+        // They typed a better description here: keep it (Ruth typed hers at the photo step).
+        if (await refusedAsBanned(u, text)) return;
+        u.draft.profile = { ...u.draft.profile, about: clean(text.replace(/\s*use this instead\s*$/i, ""), 300) };
+        keepProfileSoFar(u);
+        return prompt(u, () =>
+          wa.sendButtons(to, `✅ Description updated:\n_${fit(u.draft.profile?.about ?? "", 300)}_\n\nNow send a photo, or skip it for now.`, [{ id: "prof:skipphoto", title: "Skip photo" }]),
+        );
+      }
+      return prompt(u, () => wa.sendButtons(to, "Send a *photo* (tap 📎 or 📷), or skip it for now.", [{ id: "prof:skipphoto", title: "Skip photo" }]));
     }
     case "PROF_CONFIRM": {
       if (id === "prof:ok") return saveProfile(u);
@@ -1057,9 +1094,20 @@ async function conversation(m: Incoming): Promise<void> {
         const hint = u.offerHint;
         await createListing(u);
         if (!hadProfile && hint) u.offerHint = { ...hint, at: Date.now() }; // so "My profile" can suggest their about line
-        if (!hadProfile)
+        if (!hadProfile || !u.profile?.photo)
           await wa.sendButtons(to, `🪪 *One more thing (optional):* add your photo and a line about you. Buyers trust sellers with a face, so you get more replies.`, [{ id: "menu:profile", title: "🪪 Add my profile" }]);
         return;
+      }
+      if (id === "ql:update" && u.draft.replaceId) {
+        const l = listings.get(u.draft.replaceId);
+        if (l && l.owner === u.phone) {
+          if (u.draft.text) l.text = u.draft.text;
+          if (u.draft.priceText) l.priceText = u.draft.priceText;
+          if (u.draft.photos?.length) l.photos = u.draft.photos;
+          l.confirmedAt = Date.now();
+          track("listing_updated", to, { id: l.id, via: "quick" });
+          return showMenu(u, `✅ Updated your listing (${l.id}). Matching jobs keep coming to you here.`);
+        }
       }
       if (id === "ql:edit") {
         track("quick_listing_edit", to, {});
@@ -1281,8 +1329,8 @@ async function conversation(m: Incoming): Promise<void> {
 
 // ---------------------------------------------------------------- onboarding & menu
 
-async function askConsent(to: string, firstAsk: string | null = null): Promise<void> {
-  const intent = firstAsk ? firstIntent(firstAsk) : null;
+async function askConsent(to: string, firstAsk: string | null = null, isOffer = false): Promise<void> {
+  const intent = firstAsk ? (isOffer ? "sell" : firstIntent(firstAsk)) : null;
   const goal =
     intent === "find" ? `Let's find *${fit(subjectOf(firstAsk ?? ""), 50)}* for you. Tap *I agree* to see who has it.\n\n`
     : intent === "sell" ? `Let's get your *${fit(offerSubject(firstAsk ?? ""), 50)}* listed, in 2 quick steps. Tap *I agree* to start.\n\n`
@@ -1402,8 +1450,28 @@ async function finishSignup(u: User): Promise<void> {
   u.lastWeekly = weekKey(); // sign-up week is covered by the welcome credits
   track("signed_up", u.phone, { city: u.city ?? "", via: u.firstAsk ? "first_message" : "menu" });
   const ask = u.firstAsk ?? null;
-  const intent = ask ? firstIntent(ask) : null;
+  const intent = ask ? (u.firstAskIsOffer ? "sell" : firstIntent(ask)) : null;
+  const more = u.moreAsks ?? [];
   u.firstAsk = null;
+  u.moreAsks = [];
+  // Searches first, the listing last, so its "Post it" preview is the last thing on screen.
+  if (more.length) {
+    await wa.sendText(u.phone, freeSwaps ? `🎁 Welcome, ${u.name}! Everything on ${env.APP_NAME} is free right now. Here's what you asked for 👇` : `🎁 Welcome, ${u.name}! You have ${WELCOME_CREDITS} free credits. Here's what you asked for 👇`);
+    const all = [...(intent === "sell" ? [] : ask ? [ask] : []), ...more];
+    for (const a of all) {
+      if (await refusedAsBanned(u, a)) continue;
+      u.step = "MENU";
+      u.draft = {};
+      await quickFind(u, a);
+    }
+    if (intent === "sell" && ask) {
+      u.step = "MENU";
+      u.draft = {};
+      if (u.firstAskIsOffer && !OFFER_LIKE.test(ask)) return quickFind(u, `I offer ${ask}`);
+      return quickFind(u, ask);
+    }
+    return;
+  }
   const credit = freeSwaps
     ? `🎁 Welcome, ${u.name}! Everything on ${env.APP_NAME} is free right now: searching, listing and swapping numbers. Numbers are only swapped when both sides agree.`
     : `🎁 Welcome, ${u.name}! You have ${WELCOME_CREDITS} free credits. Searching and listing are free; a number swap uses 1 credit, only when both sides agree.`;
@@ -1418,6 +1486,7 @@ async function finishSignup(u: User): Promise<void> {
     if (await refusedAsBanned(u, ask)) return;
     await wa.sendText(u.phone, `${credit}\n\nNow, your listing 👇`);
     u.step = "MENU";
+    if (u.firstAskIsOffer && !OFFER_LIKE.test(ask)) return quickFind(u, `I offer ${ask}`);
     return quickFind(u, ask);
   }
   if (intent === "shop") {
@@ -1458,11 +1527,28 @@ async function askProfileAbout(u: User): Promise<void> {
 async function askProfilePhoto(u: User): Promise<void> {
   u.step = "PROF_PHOTO";
   await prompt(u, () =>
-    wa.sendText(
+    wa.sendButtons(
       u.phone,
-      "*Step 3 of 3:* Send a profile photo 📸\n\nA clear photo of you, your logo, your shop front or your work. People trust profiles with a real photo, so you get far more swaps.\n\nTap 📎 or 📷 to send it.",
+      "*Step 3 of 3 (optional):* Send a profile photo 📸\n\nA clear photo of you, your logo, your shop front or your work. People trust profiles with a real photo, so you get far more swaps.\n\nTap 📎 or 📷 to send it.",
+      [{ id: "prof:skipphoto", title: "Skip photo" }],
     ),
   );
+}
+
+/** First profile: keep name and about as soon as they're typed, so leaving at the photo step loses nothing. */
+function keepProfileSoFar(u: User): void {
+  const p = u.draft.profile;
+  if (!p?.name || !p.about) return;
+  if (u.profile === null) u.draft.firstProfile = true;
+  if (u.profile === null || u.draft.firstProfile) u.profile = { name: p.name, about: p.about, photo: u.profile?.photo ?? "" };
+}
+
+/** The name people see: on their profile and on their service listings ("ruththefirst · …" → "Ruth · …"). */
+function setDisplayName(u: User, name: string): void {
+  const old = u.name;
+  if (!name || name === old) return;
+  for (const l of listings.values()) if (l.owner === u.phone && old && l.title.startsWith(`${old} · `)) l.title = `${name} · ${l.title.slice(old.length + 3)}`;
+  u.name = name;
 }
 
 async function addProfilePhoto(u: User, mediaId: string): Promise<void> {
@@ -1480,27 +1566,27 @@ function profileCard(u: User, p: Profile): string {
 
 async function previewProfile(u: User): Promise<void> {
   const p = u.draft.profile;
-  if (!p?.name || !p.about || !p.photo) return startProfile(u, "Let's finish your profile.");
+  if (!p?.name || !p.about) return startProfile(u, "Let's finish your profile.");
   u.step = "PROF_CONFIRM";
-  const full: Profile = { name: p.name, about: p.about, photo: p.photo };
+  const full: Profile = { name: p.name, about: p.about, photo: p.photo ?? "" };
   await prompt(u, () =>
     wa.sendButtons(u.phone, `This is what people will see:\n\n${profileCard(u, full)}`, [
       { id: "prof:ok", title: "✅ Looks good" },
       { id: "prof:photo", title: "Change photo" },
       { id: "prof:edit", title: "Edit details" },
-    ], { imageUrl: full.photo }),
+    ], full.photo ? { imageUrl: full.photo } : {}),
   );
 }
 
 async function saveProfile(u: User): Promise<void> {
   const p = u.draft.profile;
-  if (!p?.name || !p.about || !p.photo) return startProfile(u, "Let's finish your profile.");
-  const first = u.profile === null;
+  if (!p?.name || !p.about) return startProfile(u, "Let's finish your profile.");
+  const first = u.profile === null || Boolean(u.draft.firstProfile);
   const next = u.draft.next ?? "menu";
   const keepText = u.draft.text;
-  u.profile = { name: p.name, about: p.about, photo: p.photo };
+  u.profile = { name: p.name, about: p.about, photo: p.photo ?? u.profile?.photo ?? "" };
   u.draft = {};
-  track("profile_saved", u.phone, { first });
+  track("profile_saved", u.phone, { first, photo: Boolean(u.profile.photo) });
   if (!first) return showMenu(u, "✅ Profile updated.");
   if (next === "sell") {
     await wa.sendText(u.phone, "✅ Your profile is ready. Now let's list your first item or service.");
@@ -2483,6 +2569,9 @@ async function startQuickListing(u: User, text: string, read: AiRead, photo?: st
     photos: photo ? [photo] : [],
     nationwide: false,
   };
+  // Ruth, 6 Dec: a second listing of the same service is usually an update, not a new one.
+  const same = !isItem ? activeListingsOf(u.phone).find((l) => l.kind === "service" && l.category === cat.key) : undefined;
+  if (same) u.draft.replaceId = same.id;
   track("quick_listing_started", u.phone, { category: cat.key, kind: cat.kind, price: Boolean(u.draft.priceCents ?? read.budgetCents), photo: Boolean(photo) });
   await quickNext(u);
   return true;
@@ -2521,12 +2610,18 @@ async function quickPreview(u: User): Promise<void> {
   await prompt(u, () =>
     wa.sendButtons(
       u.phone,
-      `*Your listing*\n\n${isItem ? `🏷️ *${d.title}*` : `👤 *${u.name}*`}\n💵 ${price}${isItem && d.condition ? ` · ${CONDITION_LABEL[d.condition]}` : ""}\n📂 ${catName(d.category ?? "")}\n📍 ${cityName(u.city)}${d.text ? `\n"${fit(d.text, 160)}"` : ""}\n\nPost it?`,
-      [
-        { id: "ql:post", title: "✅ Post it" },
-        { id: "ql:edit", title: "✏️ Change" },
-        { id: "ql:cancel", title: "Cancel" },
-      ],
+      `${d.replaceId && listings.get(d.replaceId)?.active ? `You already list *${catName(d.category ?? "")}* (${d.replaceId}). Update it with this, or add a second listing?\n\n` : ""}*Your listing*\n\n${isItem ? `🏷️ *${d.title}*` : `👤 *${u.name}*`}\n💵 ${price}${isItem && d.condition ? ` · ${CONDITION_LABEL[d.condition]}` : ""}\n📂 ${catName(d.category ?? "")}\n📍 ${cityName(u.city)}${d.text ? `\n"${fit(d.text, 160)}"` : ""}\n\nPost it?`,
+      d.replaceId && listings.get(d.replaceId)?.active
+        ? [
+            { id: "ql:update", title: "🔄 Update mine" },
+            { id: "ql:post", title: "➕ Add as new" },
+            { id: "ql:cancel", title: "Cancel" },
+          ]
+        : [
+            { id: "ql:post", title: "✅ Post it" },
+            { id: "ql:edit", title: "✏️ Change" },
+            { id: "ql:cancel", title: "Cancel" },
+          ],
       d.photos?.[0] ? { imageUrl: d.photos[0] } : {},
     ),
   );
@@ -2613,7 +2708,11 @@ function countAiReply(u: User): void {
 }
 /** The only facts the AI may use when it answers: Scoutly's own help and rules text. */
 const aiFacts = (): string =>
-  [HOW_IT_WORKS(), `Rules: ${env.APP_NAME} only connects people and isn't responsible for any deal. No illegal goods. Medicines: anyone may search; only licensed pharmacies can sell. Typing SUPPORT reaches a person. Typing MENU shows the menu. To sell or offer a service: MENU, then Sell or offer something.`]
+  [
+    HOW_IT_WORKS(),
+    freeSwaps
+      ? "Price: everything on Scoutly is FREE right now (searching, listing and swapping numbers). If asked what it costs, say it's free right now. Don't mention credit prices."
+      : `Price: new users get ${WELCOME_CREDITS} free credits when they join. If asked what it costs, always say that, and give the credit prices.`, `Rules: ${env.APP_NAME} only connects people and isn't responsible for any deal. No illegal goods. Medicines: anyone may search; only licensed pharmacies can sell. Typing SUPPORT reaches a person. Typing MENU shows the menu. To sell or offer a service: MENU, then Sell or offer something.`]
     .join("\n\n")
     .replace(/[*_]/g, "");
 
@@ -3126,6 +3225,20 @@ async function fuelSaverFix(): Promise<void> {
   }
   const typo = needs.get("N-1034");
   if (typo && typo.status === "OPEN" && /^MOVE 0-535/i.test(typo.text)) await closeNeed(typo, "CLOSED");
+}
+
+/** Zolile, 6 Dec: Ruth has two accounting listings (the vague first one, then her full one) and the name "ruththefirst".
+ * Hide the vague one and use the name she typed, "Ruth". Silent: nothing is sent to her. Runs once. */
+function ruthTidy(): void {
+  const phone = "263784408791";
+  const u = users.get(phone);
+  if (!u) return;
+  const vague = listings.get("O-546");
+  if (vague && vague.owner === phone && vague.active && listings.get("O-547")?.active) {
+    vague.active = false;
+    console.log("[LISTING] O-546 hidden (Ruth's duplicate)");
+  }
+  if (u.name === "ruththefirst") setDisplayName(u, "Ruth");
 }
 
 /** Zolile, 6 Dec: Ruth's accounting services went under "Something else" before Accounting & tax existed. Silent. */

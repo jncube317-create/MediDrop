@@ -61,6 +61,7 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   if (t.includes("k7m throttle body")) return answer("find", "carparts", "throttle body and wheel bearings");
   if (t.includes("dining table with 6 chairs, good condition")) return answer("offer", "furniture", "Dining table with 6 chairs", { budget_usd: 120, condition: "good" });
   if (t.includes("2-seater couch, $80")) return answer("offer", "furniture", "2-seater couch", { budget_usd: 80, condition: "good" });
+  if (t.includes("i offer hi i need accounting services") || t.includes("i offer accounting services")) return answer("offer", "accounting", "accounting services", { about: "Bookkeeping, tax returns and payroll for small businesses." });
   if (t.includes("i offer accounting services")) return answer("offer", "accounting", "accounting services", { about: "Bookkeeping, tax returns and payroll for small businesses." });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
   if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
@@ -231,7 +232,7 @@ async function onboard(phone: string, name: string, role: "buy" | "sell" = "buy"
   r = await send(phone, { text: "Appliances and painting. Bulawayo, 5 years' experience, fair prices." });
   check(has(r, phone, /Step 3 of 3[\s\S]*profile photo/), `${name}: profile asks for a photo`);
   r = await send(phone, { text: "no photo" });
-  check(has(r, phone, /profile photo is needed/), `${name}: the photo is required`);
+  check(has(r, phone, /Send a \*photo\*[\s\S]*or skip it for now/) && has(r, phone, /prof:skipphoto "Skip photo"/), `${name}: the photo is optional now, with a Skip button`);
   r = await send(phone, { image: "media-9" }, 700);
   check(has(r, phone, new RegExp(`\\[photo [a-f0-9-]{36}\\.jpg\\][\\s\\S]*This is what people will see[\\s\\S]*\\*${name}\\*[\\s\\S]*New member · No ratings yet`)) && has(r, phone, /prof:ok/), `${name}: profile preview shows the photo, name, rating and description`);
   r = await send(phone, { reply: "prof:ok" });
@@ -1116,6 +1117,27 @@ async function main(): Promise<void> {
       await send(CATERER, { image: "media-77" }, 700);
       await send(CATERER, { reply: "prof:ok" });
       await send(CATERER, { text: "MENU" });
+
+      // ---- Ruth (6 Dec), before "I agree": short reminders, a clarification, a second request; all done after sign-up
+      const RUTH = "263784400002";
+      n = await send(RUTH, { text: "Hi i need accounting services" });
+      check(has(n, RUTH, /Let's find \*/), "Ruth-like: first message read as a search");
+      n = await send(RUTH, { text: "I'm the one offering them" });
+      check(has(n, RUTH, /Got it 👍 We'll do that as soon as you tap \*I agree\*/) && !has(n, RUTH, /Welcome to \*Scoutly\*/), "messages before 'I agree' get a short reminder, not the whole welcome again");
+      n = await send(RUTH, { text: "Looking for cerave am facial moisturising lotion" });
+      check(has(n, RUTH, /Got it 👍/), "a second request before 'I agree' is remembered");
+      await send(RUTH, { reply: "consent:yes" });
+      n = await send(RUTH, { text: "Ruth, Bulawayo" });
+      check(has(n, RUTH, /Here's what you asked for 👇/), "after sign-up: both requests are done");
+      check(has(n, RUTH, /cerave/i), "the CeraVe search is not lost");
+      check(has(n, RUTH, /\*Your listing\*[\s\S]*Accounting & tax/) && has(n, RUTH, /ql:post/), "'I'm the one offering them' turned her first message into a listing, shown last");
+      await send(RUTH, { reply: "ql:post" });
+      await send(RUTH, { text: "MENU" });
+      n = await send(RUTH, { text: "i offer accounting services" });
+      check(has(n, RUTH, /You already list \*Accounting & tax\* \(O-\d+\)\. Update it with this, or add a second listing\?/) && has(n, RUTH, /ql:update "🔄 Update mine"/), "listing the same service again offers Update mine (no accidental duplicate)");
+      n = await send(RUTH, { reply: "ql:update" });
+      check(has(n, RUTH, /✅ Updated your listing \(O-\d+\)/), "Update mine changes the existing listing");
+      await send(RUTH, { text: "MENU" });
 
       // ---- Ruth (6 Dec): a first message that OFFERS something is welcomed as a listing, not a search
       const ACCT = "263784400001";
