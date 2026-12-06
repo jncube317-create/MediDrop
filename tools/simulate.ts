@@ -61,6 +61,7 @@ function fakeAi(raw: string, res: import("node:http").ServerResponse): void {
   if (t.includes("k7m throttle body")) return answer("find", "carparts", "throttle body and wheel bearings");
   if (t.includes("dining table with 6 chairs, good condition")) return answer("offer", "furniture", "Dining table with 6 chairs", { budget_usd: 120, condition: "good" });
   if (t.includes("2-seater couch, $80")) return answer("offer", "furniture", "2-seater couch", { budget_usd: 80, condition: "good" });
+  if (t.includes("i offer accounting services")) return answer("offer", "accounting", "accounting services", { about: "Bookkeeping, tax returns and payroll for small businesses." });
   if (t.includes("ngiphekela")) return answer("offer", "events", "catering", { about: "Catering for weddings and parties in Bulawayo." });
   if (t.includes("geyser is leaking")) return answer("find", "plumbing", "geyser repair");
   if (t.includes("mbheda")) return answer("find", "furniture", "double bed", { budget_usd: 150, when: "week" });
@@ -1115,6 +1116,19 @@ async function main(): Promise<void> {
       await send(CATERER, { image: "media-77" }, 700);
       await send(CATERER, { reply: "prof:ok" });
       await send(CATERER, { text: "MENU" });
+
+      // ---- Ruth (6 Dec): a first message that OFFERS something is welcomed as a listing, not a search
+      const ACCT = "263784400001";
+      n = await send(ACCT, { text: "i offer accounting services" });
+      check(has(n, ACCT, /Let's get your \*accounting services\* listed, in 2 quick steps/) && !has(n, ACCT, /Let's find/), "'I offer accounting services' is welcomed as a listing (not 'Let's find…')");
+      check(has(n, ACCT, /only when you both agree/) && has(n, ACCT, /aren't responsible for it/), "the consent text is unchanged");
+      await send(ACCT, { reply: "consent:yes" });
+      n = await send(ACCT, { text: "Ruth, Bulawayo" });
+      check(has(n, ACCT, /\*Your listing\*[\s\S]*Accounting & tax[\s\S]*Bookkeeping, tax returns and payroll/) && has(n, ACCT, /ql:post/), "after sign-up: a ready listing under Accounting & tax");
+      await send(ACCT, { reply: "ql:post" });
+      n = await send(BUYER2, { text: "I need an accountant for my books" });
+      check(has(n, BUYER2, /accountant/i) && has(n, ACCT, /New job · Accounting & tax/), "'I need an accountant' reaches the accountant");
+      await send(BUYER2, { text: "MENU" });
 
       // ---- one-message item listing: text + one photo + Post it
       n = await send(CATERER, { text: "Selling my dining table with 6 chairs, good condition, $120" });

@@ -508,3 +508,7 @@ test("a spares request never matches a whole car or an unrelated 'front' door", 
   assert.ok(!eligible(want, door));
   assert.ok(eligible(want, part));
 });
+
+test("accountants have their own category (Ruth, 6 Dec)", () => {
+  for (const t of ["I need an accountant", "bookkeeping services", "help with ZIMRA tax returns", "payroll for 10 staff", "I offer accounting services"]) assert.equal(guessCategory(t), "accounting", t);
+});

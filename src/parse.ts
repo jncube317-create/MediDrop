@@ -43,6 +43,12 @@ const WORDS: Record<string, string[]> = {
     "venue", "wedding", "decor", "catering", "caterer", "dj", "mc", "party", "event", "tent", "photographer", "videographer", "birthday", "conference room", "chairs hire"],
   printing: ["printing", "print", "banner", "banners", "stickers", "vinyl", "flyers", "branding", "t-shirt printing", "business cards", "signage", "embroidery"],
   moving: ["moving", "movers", "removals", "truck hire", "transport", "delivery", "lorry", "relocate", "move house"],
+  // Zolile, 6 Dec (Ruth): accountants were landing in "Something else"
+  accounting: [
+    "accountant", "accountants", "accounting", "accounts", "bookkeeping", "bookkeeper", "book keeping", "books of accounts", "financial statements",
+    "tax return", "tax returns", "tax consultant", "zimra", "paye", "vat returns", "payroll", "audit", "auditor", "auditing", "budgeting",
+    "company registration", "register a company", "company secretary", "management accounts", "cashbook", "reconciliation",
+  ],
   borehole: [
     "borehole", "boreholes", "bore hole", "bore-hole", "borhole", "bohole", "borehol",
     "borehole drilling", "drill a borehole", "drill borehole", "water drilling", "drilling",
@@ -58,7 +64,7 @@ const WORDS: Record<string, string[]> = {
 };
 
 const REPAIR = /\b(fix|fixing|repair|repairs|repairing|service|servicing|install|installation|installing|maintenance)\b/i;
-const SERVICE_KEYS = new Set(["carpentry", "mechanic", "plumbing", "electrical", "painting", "beauty", "events", "printing", "moving", "borehole", "other"]);
+const SERVICE_KEYS = new Set(["carpentry", "mechanic", "plumbing", "electrical", "painting", "beauty", "events", "printing", "moving", "borehole", "accounting", "other"]);
 
 export interface Understood {
   category?: string; // best guess, or undefined if unclear / tied

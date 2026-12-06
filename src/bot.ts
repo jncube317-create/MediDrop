@@ -364,6 +364,7 @@ export async function initState(): Promise<void> {
     void closeMercuryPost();
     void listWallace();
     void fuelSaverFix();
+    ruthAccountingFix();
     void checkOldListings();
     console.log(`[DB] Loaded ${users.size} users, ${needs.size} posts, ${listings.size} listings, ${leads.size} leads, ${savedEntries} credit entries.`);
     setInterval(() => void flushState(), 2000).unref();
@@ -1284,7 +1285,7 @@ async function askConsent(to: string, firstAsk: string | null = null): Promise<v
   const intent = firstAsk ? firstIntent(firstAsk) : null;
   const goal =
     intent === "find" ? `Let's find *${fit(subjectOf(firstAsk ?? ""), 50)}* for you. Tap *I agree* to see who has it.\n\n`
-    : intent === "sell" ? "Let's get what you're selling listed.\n\n"
+    : intent === "sell" ? `Let's get your *${fit(offerSubject(firstAsk ?? ""), 50)}* listed, in 2 quick steps. Tap *I agree* to start.\n\n`
     : intent === "shop" ? "Let's put your shop on Scoutly.\n\n"
     : "";
   // People who just said "Hi" see how to type a request, so the next message can do everything at once.
@@ -1369,11 +1370,21 @@ const INTERRUPTIBLE: Step[] = [
 ];
 
 /** What a new person's first message is asking for. Greetings and one-word messages: nothing (they get the usual question). */
+/** "I offer accounting services" → "accounting services"; "Selling my fridge, $120" → "fridge, $120". */
+function offerSubject(text: string): string {
+  const s = text
+    .replace(/^(?:hi|hie|hello|hey|good (?:morning|afternoon|evening))?[\s,.!]*/i, "")
+    .replace(/^(?:(?:i|we)\s+(?:do|offer|provide|sell|make|bake|cook|supply|rent out|hire out|speciali[sz]e in)|(?:i am|i'm|im)\s+(?:selling|offering)|selling|for sale:?)\s+/i, "")
+    .replace(/^(?:my|our|a|an)\s+/i, "")
+    .trim();
+  return s || "listing";
+}
+
 function firstIntent(text: string): "find" | "sell" | "shop" | null {
   const t = text.trim();
   if (t.length < 3 || GREETING.test(t) || /^(hi|hie|hello|hey)\s+from\s+scoutly/i.test(t) || /^(ok|okay|yes|no|help|terms|menu)\W*$/i.test(t)) return null;
   if (/^shop$/i.test(t) || /\b(i own a shop|my shop|register (my )?shop)\b/i.test(t)) return "shop";
-  if (/\b(sell|selling|for sale|ndiri kutengesa|ndinotengesa|ngiyathengisa|ngithengisa)\b/i.test(t)) return "sell";
+  if (/\b(sell|selling|for sale|ndiri kutengesa|ndinotengesa|ngiyathengisa|ngithengisa)\b/i.test(t) || OFFER_LIKE.test(t)) return "sell"; // "I offer accounting services" too
   return t.split(/\s+/).length >= 2 || understand(t, CITIES).category ? "find" : null;
 }
 
@@ -3115,6 +3126,19 @@ async function fuelSaverFix(): Promise<void> {
   }
   const typo = needs.get("N-1034");
   if (typo && typo.status === "OPEN" && /^MOVE 0-535/i.test(typo.text)) await closeNeed(typo, "CLOSED");
+}
+
+/** Zolile, 6 Dec: Ruth's accounting services went under "Something else" before Accounting & tax existed. Silent. */
+function ruthAccountingFix(): void {
+  const phone = "263784408791";
+  for (const l of listings.values())
+    if (l.owner === phone && l.category === "other" && /bookkeep|tax|payroll|account/i.test(l.text ?? "")) {
+      l.category = "accounting";
+      l.title = l.title.replace(" · Something else", " · Accounting & tax");
+      console.log(`[LISTING] ${l.id} → accounting (Ruth)`);
+    }
+  const u = users.get(phone);
+  if (u?.draft.quick && u.draft.category === "other") u.draft.category = "accounting"; // preview not posted yet
 }
 
 /** Once, at start-up: Haiku checks listings made before it was added (admin is told, sellers aren't). */
